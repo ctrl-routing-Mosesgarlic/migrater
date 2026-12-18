@@ -10,6 +10,7 @@
     "depends_on": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^([a-z][a-z0-9_]{0,62}|[0-9]{14})$"}},
     "transaction": {"enum": ["required", "preferred", "disabled"]},
     "backends": {"type": "array", "uniqueItems": true, "minItems": 1, "items": {"enum": ["sqlite","postgres","mysql","mongodb"]}},
+    "draft": {"type": "boolean"},
     "irreversible": {"type": "string", "pattern": "\\S"},
     "up": {"$ref": "#/$defs/operations"},
     "down": {"$ref": "#/$defs/operations"},
@@ -21,13 +22,13 @@
     }
   },
   "oneOf": [
-    {"required": ["table","columns"], "properties": {"up": false, "down": false, "irreversible": false}},
+    {"required": ["table","columns"], "properties": {"up": false, "down": false, "irreversible": false, "draft": false}},
     {
       "required": ["name","up"], "properties": {"table": false, "columns": false},
       "oneOf": [
-        {"required": ["down"], "properties": {"up": {"maxItems": 0}, "down": {"maxItems": 0}, "irreversible": false}},
-        {"required": ["down"], "properties": {"up": {"minItems": 1}, "down": {"minItems": 1}, "irreversible": false}},
-        {"required": ["irreversible"], "properties": {"up": {"minItems": 1}, "down": {"maxItems": 0}}}
+        {"required": ["draft"], "properties": {"draft": {"const": true}}},
+        {"required": ["down"], "properties": {"draft": {"const": false}, "up": {"minItems": 1}, "down": {"minItems": 1}, "irreversible": false}},
+        {"required": ["irreversible"], "properties": {"draft": {"const": false}, "up": {"minItems": 1}, "down": {"maxItems": 0}}}
       ]
     }
   ],

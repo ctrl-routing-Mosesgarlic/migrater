@@ -12,11 +12,19 @@ Give this whole file to whoever builds the `migrater/` repository, person or AI 
 
 `AGENTS.md` at the repository root points here. Keep it a short pointer: rules live in one place (R10).
 
+**Revision 2 (2026-12-18, after an independent review):**
+- One command only, `cargo db`; the `mg` name is gone.
+- New read rule for SQLite (D1), plus awaited session close (D2), a retry policy (D20) and draft migrations (R1).
+- New launcher and runner roles (R8), `--output` versus `--format` (C3) and a bootstrap order (item 01).
+- The guide's revision table lists each finding and where it was resolved.
+
+ The reference slice is the archive `migrater-reference-slice.tar.gz`, delivered **beside** these documents, not inside them. If you were given only the documents, ask for the archive before item 01.
+
 ---
 
 ## 0. Mission
 
-You are building **Migrater**: a Rust library and two interchangeable Cargo commands, `cargo db` and `cargo mg`, that apply schema migrations safely to SQLite, PostgreSQL, MySQL and MongoDB. A developer can:
+You are building **Migrater**: a Rust library and one Cargo command, `cargo db`, that apply schema migrations safely to SQLite, PostgreSQL, MySQL and MongoDB. A developer can:
 
 - run declarative TOML or SQL migrations from any project, in any language, with only the installed CLI;
 - write native Rust migrations with `impl Change` plus `#[derive(Migration)]`, `#[migrater::migration]`, `schema!` and `register_migrations!`;
@@ -30,7 +38,7 @@ Migrater wins on safety, not on syntax. A Laravel-style Rust edition already exi
 - rollback that refuses unsafe plans before the first write;
 - a lock on every backend;
 - a dependency graph;
-- dry runs that leave the target unchanged and refuse unsafe reads.
+- dry runs that never touch the target and refuse unsafe reads.
 
 Your job is to:
 
@@ -54,7 +62,7 @@ read ledger → read guide section → verify facts → design → write tests �
   → gate → fix at cause → update ledger with evidence → next unit
 ```
 
-- Items 01–02 share the minimal contract-test bootstrap described in [ADR 0009](adr/0009-contract-bootstrap.md). Keep their evidence separate. **Order is technical, not managerial.** A crate before the crates that use it; a contract before the code that reads it; SQLite end to end before PostgreSQL. The ledger and rule R3 decide what may be used.
+- **Order is technical, not managerial.** A crate before the crates that use it; a contract before the code that reads it; SQLite, MySQL, PostgreSQL end to end before MongoDB. The ledger and rule R3 decide what may be used.
 - **Do not stop between units to ask for permission.** Stop only for a blocker (§9), and even then continue with every unit the blocker does not touch.
 - **Keep the gate green after every unit.** A red gate is the next unit of work.
 
@@ -67,7 +75,7 @@ read ledger → read guide section → verify facts → design → write tests �
 3. **`contracts/`.** The formats are the truth for files, tables, output and exit codes.
 4. **`docs/MIGRATER_IMPLEMENTATION_GUIDE.md`.** The design. When you find it wrong, fix the guide in the same change and say why.
 5. **Current official documentation** for the installed versions: the Rust Reference, the Cargo Book, docs.rs for the exact version in `Cargo.lock`, and the database manuals.
-6. **Reference excerpts** in guide §16. The cited archive is absent from this checkout. Treat historical results as context. Reproduce each guarantee against this workspace.
+6. **The reference slice** (`migrater-reference-slice.tar.gz`, delivered beside these documents; unpacked as the starting tree in item 01). It is proven code, but thin. Extend it; do not treat its scope as the finished scope. Re-run its tests before you build on it; do not take the guide's count on trust.
 7. **The Java Forge libraries.** A source of fixtures and lessons. Their known bugs (two migration directories, `--steps` ignored, MySQL-only `fresh`, split connections) must not be carried over.
 8. **Your memory.** Last, and never alone for a version number, a flag, an API or a database behaviour.
 
@@ -92,7 +100,7 @@ Your training data is older than this stack. Before you rely on a crate version,
 
 **Macro engineer.** One shared parser for the derive and the attribute. Expansion through the public facade only. Spans on the offending token. A trybuild case for every diagnostic.
 
-**CLI and developer-experience engineer.** Commands that explain themselves. Precise, actionable errors that say what to run next. Identical behaviour under both names. JSON output that matches its schema. Exit codes a CI script can rely on.
+**CLI and developer-experience engineer.** One command, `cargo db`, whose commands explain themselves. Precise, actionable errors that say what to run next. `--output json` that matches its schema; `--format` only for the files `init` and `make:*` write. Exit codes a CI script can rely on, each tied to one `FailureKind`. No database logic in the CLI: it calls the same facade an embedded application uses (C5).
 
 **Security engineer.** Credentials by reference only, redaction everywhere, TLS by default, no `unsafe`, no shell strings, guarded destructive commands, an unset environment treated as production (R8).
 
@@ -106,11 +114,13 @@ Your training data is older than this stack. Before you rely on a crate version,
 
 The guide is the full specification. This is the map.
 
-- **Crates:** `migrater-schema`, `migrater-core`, `migrater-macros`, `migrater-sql`, `migrater-nosql`, `migrater` (facade), `migrater-cli` (binaries `cargo-db` and `cargo-mg`), plus the unpublished `migrater-testkit` and `xtask`. The allowed edges are in R3.
+- **Crates:** `migrater-schema`, `migrater-core`, `migrater-macros`, `migrater-sql`, `migrater-nosql`, `migrater` (facade), `migrater-cli` (the single binary `cargo-db`), plus the unpublished `migrater-testkit` and `xtask`. The allowed edges are in R3.
+- **Core execution types (guide §4.5):** `ResolvedConfig`, `ExecutionPolicy`, `RunContext`, `RunMetadata`, `CapabilitySet`, `HistoryStore`, `JournalStore`, `SchemaInspector`, `FailureKind`, `ExecutionReport`, `RedactedTarget`, `MigrationObserver`. During a run they all borrow the one session; none opens its own connection.
 - **Commands:** `init`, `make:migration`, `make:seeder`, `migrate:validate`, `migrate:status`, `migrate`, `migrate:rollback`, `migrate:refresh`, `migrate:fresh`, `recover`, `baseline`, `schema:inspect`, `debug-migrations`, `seed` (guide §11).
 - **Formats:** `migrater.toml` format 1, TOML migrations (explicit and shorthand), SQL pairs with header directives, native Rust, seeders, JSON report, runner protocol (guide §12, `contracts/`).
 - **Backends:** SQLite 3.53+, PostgreSQL 15–19, MySQL 8.4 and 9.x, MongoDB 4.4+ (replica set and standalone).
 - **Platforms:** Linux, macOS, Windows. MSRV 1.94.1 and latest stable.
+- **Out of scope (guide §1):** a general ORM, application validation, HTTP middleware, routing, authentication, a general configuration framework, service containers, and a general CLI framework. If a task drifts into one of these, it belongs in a separate library; raise it rather than build it here.
 
 ---
 
@@ -119,11 +129,12 @@ The guide is the full specification. This is the map.
 The full list is in the rules file. These are the ones most often broken under pressure:
 
 - **Core is driver-free.** `migrater-core` never imports `sqlx`, `mongodb`, `clap` or a concrete driver (R3).
-- **One dedicated execution session per run** for the lock, the work and the history (D2). **Recheck under the lock** (D3).
+- **One connection per run** for the lock, the work, the history and any inspection, **closed and awaited** before reporting (D2). **Recheck under the lock** (D3).
 - **Waiters never block** on PostgreSQL or MySQL; they poll (D8, D13).
 - **Non-transactional work is journaled** before and after every single statement (D9).
-- **Reads write nothing**, including SQLite sidecars. Refuse before opening if a consistent, side-effect-free read cannot be guaranteed (D1).
-- **Use the [executable contracts](../contracts/README.md)** and [safety decisions](adr/0010-execution-safety.md). Keep the permanent investigation cases under item 01 and rerun them through each production implementation. Reference checks alone cannot establish driver support.
+- **Reads write nothing**, not even a file (D1). On SQLite, choose the read from the header and sidecar files, and refuse (exit 8) rather than create anything. A read-only open of a WAL database creates files, and `immutable` misses committed changes; both were reproduced.
+- **Retry only what `FailureKind` says is safe** (D20). Never replay a completed migration, and never retry an ambiguous step blindly.
+- **Drafts never run.** Generators write drafts; a finished migration has an up side and either a down side or `irreversible = "reason"` (R1, guide §6.2).
 - **Checksums ignore drivers.** Hash canonical operations, never rendered SQL (M10).
 - **Nothing exists half-built.** No command, flag, feature or variant before it works (R4).
 
@@ -155,7 +166,7 @@ An item is `done` only when **all** of these hold, and the ledger row cites the 
 
 This is absolute. There is **none** of the following anywhere in the repository:
 
-- unresolved work markers listed in Law 1 and prose promising missing behaviour. R1 names the three instructional files that may quote those markers.
+- `TODO`, `FIXME`, `XXX`, "coming soon", "for now", "temporary", or "will be added";
 - `todo!()`, `unimplemented!()`, `unreachable!()` as a placeholder, or `panic!` outside tests;
 - empty function bodies, no-op handlers, or `Ok(())` returned where work should happen;
 - commented-out code;
@@ -163,7 +174,9 @@ This is absolute. There is **none** of the following anywhere in the repository:
 - a command, flag, feature, enum variant or config key for something that does not work yet;
 - a test marked `#[ignore]`, a skipped suite, a loosened assertion, or a `sleep` waiting for a condition.
 
-If an item cannot be finished because of a missing capability, it is **absent**: no partial surface, and a blocker report (§9). `xtask forbid` enforces the textual part; review enforces the rest.
+If an item cannot be finished because of a missing capability, it is **absent**: no partial surface, and a blocker report (§9). `xtask forbid` enforces the textual part; review enforces the rest. Its patterns and exact exempt paths live in `.config/forbid.toml`. Only the three governing documents, this file included, and that configuration file itself are exempt, because they must name what they ban.
+
+A **draft** migration in a user's project is not a placeholder in Migrater's code: it is a complete, valid file that Migrater refuses to run until its author finishes it (R1).
 
 ---
 
@@ -207,7 +220,7 @@ A blocker on one backend never stops the others.
 
 ## 10. Process for each unit
 
-1. **Locate.** Read the ledger. Pick the first unit that is not `done` and whose dependencies are `done`. Mark it `in-progress`.
+1. **Locate.** Read the ledger. Pick the first unit that is not `done` and whose dependencies are `done`. Mark it `in-progress`. Until item 01 (workspace and `xtask`) is done, the gate is `cargo fmt --check`, `cargo clippy` and `cargo test` only; nothing may be checked before the tool that checks it exists.
 2. **Read.** Read the guide section, the rules it touches, the relevant `contracts/` files and the current code. Do not load the whole guide when one section answers the question.
 3. **Verify.** List every external fact the unit relies on: versions, APIs and database behaviour. Check each one (§2.1). Reproduce database behaviour you have not reproduced before.
 4. **Design.** List the files to create or change, one responsibility each; the public items; the errors; the contract changes; the tests. Check: does it respect the crate edges? Is each fact in one place? Is there a simpler way? Any blocker?
@@ -245,4 +258,4 @@ Never claim completion while a blocker, a failing check or a skipped suite remai
 
 ## 12. Absolute rules, in one breath
 
-Verify before you rely on anything; the registry and the reproduction beat memory. Read the ledger first and only use what is done. Complete or absent: no stubs, no TODOs, no half-built commands. Errors are values. Secrets by reference, redacted everywhere. One connection per run; recheck under the lock; waiters poll; non-transactional steps are journaled; reads write nothing. Checksums ignore drivers. The derive goes before its helper. Tests on real servers, never skipped. Gate green after every unit. Report blockers and keep going. **Build everything.**
+Verify before you rely on anything; the registry and the reproduction beat memory. Read the ledger first and only use what is done. Complete or absent: no stubs, no half-built commands; drafts never run. Errors are values, classified by `FailureKind`; retry only what is safe. Secrets by reference, redacted everywhere. One command, `cargo db`, with no database logic of its own. One connection per run, closed and awaited; recheck under the lock; waiters poll; non-transactional steps are journaled; reads write nothing or refuse. Decode, then hash; checksums ignore drivers. The derive goes before its helper. Tests on real servers, never skipped. Gate green after every unit. Report blockers and keep going. **Build everything.**

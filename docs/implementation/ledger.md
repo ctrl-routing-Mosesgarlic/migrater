@@ -2,22 +2,22 @@
 
 The [ordered checklist](../MIGRATER_IMPLEMENTATION_GUIDE.md#15-ordered-build-checklist-0132) defines the work. [ADR 0009](../adr/0009-contract-bootstrap.md) defines the bootstrap exception. The [regression map](../../contracts/README.md) identifies the production tests required at each increment.
 
-Only two unpublished tools exist. The current tests exercise contracts and a fixture-specific SQLite harness. No implementation commit has been recorded. R2 requires the passing R11 gate and a verifiable implementation commit before completion.
+Item 01 unpacked the reference slice (`migrater-reference-slice.tar.gz`, guide §16) as the starting tree, beside the two unpublished tools. The slice crates are the seed for the items marked ✦ and cover only `CreateTable`, `DropTable` and `RawSql` on SQLite. No implementation commit has been recorded. R2 requires the passing R11 gate and a verifiable implementation commit before completion.
 
 | Unit | Scope | Status | Evidence | Tests added |
 |---|---|---|---|---|
-| crate: migrater-schema | crates/migrater-schema | absent | — | — |
-| crate: migrater-core | crates/migrater-core | absent | — | — |
-| crate: migrater-macros | crates/migrater-macros | absent | — | — |
-| crate: migrater-sql | crates/migrater-sql | absent | — | — |
+| crate: migrater-schema | crates/migrater-schema | in-progress | reference slice, cargo test --workspace --locked | lifecycle (via facade) |
+| crate: migrater-core | crates/migrater-core | in-progress | reference slice, cargo test --workspace --locked | version, checksum |
+| crate: migrater-macros | crates/migrater-macros | in-progress | reference slice, cargo test --workspace --locked | meta::names_follow_the_type |
+| crate: migrater-sql | crates/migrater-sql | in-progress | reference slice, cargo test --workspace --locked | lifecycle (SQLite read strategy) |
 | crate: migrater-nosql | crates/migrater-nosql | absent | — | — |
-| crate: migrater | crates/migrater | absent | — | — |
-| crate: migrater-cli | crates/migrater-cli | absent | — | — |
+| crate: migrater | crates/migrater | in-progress | reference slice, cargo test --workspace --locked | lifecycle (15 cases) |
+| crate: migrater-cli | crates/migrater-cli | in-progress | reference slice, cargo test --workspace --locked | the_injected_word_is_removed_once |
 | crate: migrater-testkit | crates/migrater-testkit | in-progress | cargo xtask contracts | formats, lifecycle, safety |
 | crate: xtask | crates/xtask | in-progress | cargo test -p xtask | forbidden_edges_and_invalid_metadata_fail |
-| 01 | Capture existing behaviour as fixtures | in-progress | cargo xtask contracts | [Investigation cases](../../contracts/README.md) |
-| 02 | Bootstrap the workspace | in-progress | cargo xtask forbid boundaries ledger | xtask checks and policy doctest |
-| 03 | Prove both Cargo entry points | absent | — | — |
+| 01 | Bootstrap the workspace and its checks | in-progress | cargo xtask forbid boundaries ledger | xtask checks, policy doctest, reference slice (19 tests) |
+| 02 | Capture existing behaviour as fixtures | in-progress | cargo xtask contracts | [Investigation cases](../../contracts/README.md) |
+| 03 | Prove the Cargo entry point | absent | — | — |
 | 04 | Resolve a project consistently | absent | — | — |
 | 05 | Offline initialisation and generation | absent | — | — |
 | 06 | Public domain model | absent | — | — |
@@ -56,6 +56,6 @@ SQLite ran against disposable files and in-memory databases. PostgreSQL, MySQL a
 
 ## Evidence still required
 
-- **01** retains the seven prototype cases and the investigation regressions. Record the gated implementation commit after review.
-- **02** still needs the toolchain and CI matrix, ADRs 0001–0008, clean-checkout evidence and the gated commit. The two existing support members allow the contracts to run independently.
+- **01** has the reference slice unpacked and merged into the workspace. It still needs the remaining members (`migrater-nosql`), `rust-toolchain.toml`, `rustfmt.toml`, `.config/forbid.toml` with the exempt paths, ADRs 0001–0008 and 0011–0013, the CI workflows, clean-checkout evidence and the gated commit.
+- **02** retains the seven prototype cases and the investigation regressions. Record the gated implementation commit after review.
 - **03–32** require their own implementations, documentation and gates. The names of planned crates reserve no registry names and expose no user commands.

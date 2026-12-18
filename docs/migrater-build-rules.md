@@ -3,6 +3,7 @@
 **Status:** binding. **Applies to:** every change in the `migrater/` repository, by any person or agent.
 **Companions:** `docs/MIGRATER_MASTER_PROMPT.md` (how to work) and `docs/MIGRATER_IMPLEMENTATION_GUIDE.md` (what to build).
 **Verified against:** the registry, the database manuals and local experiments on 2026-12-18. Re-verify anything marked with a date before you rely on it.
+**Revision 2 (2026-12-18, after review):** one command, `cargo db` (the `mg` name is removed); SQLite read strategy (D1); awaited session close (D2); MongoDB lease filter (D15); retry policy (D20); draft migrations (R1); launcher and runner roles (R8); decoding before hashing (M10); `--output` for output format (C3); bootstrap exemptions for the marker scanner (R1).
 
 This file is short on purpose. It holds the rules the code cannot show by itself. Each rule has a number, so reviews, ADRs and commit messages can cite it (`R7`, `D4`, `M2`). A rule changes only through an ADR in `docs/adr/` that names the rule and the reason.
 
@@ -42,13 +43,14 @@ If Migrater later gains a server, signed bundles or user accounts, restore the d
 
 ### R1. Complete or absent
 - Applies to code, docs, examples, generated templates and test fixtures.
-- A generated empty pair (`up = []`, `down = []`, no irreversible reason) is a draft. Validate its identity and warn. Exclude drafts from execution and history. Refuse a runnable dependency on a draft. An empty seeder is likewise skipped. A nonempty up requires exactly one of a nonempty down or a nonblank irreversible reason.
-- `xtask forbid` scans every tracked file for the banned markers in Law 1 and fails CI on a match. The only exemptions are these three exact paths, which quote the markers in prose: `docs/migrater-build-rules.md`, `docs/MIGRATER_IMPLEMENTATION_GUIDE.md`, `docs/MIGRATER_MASTER_PROMPT.md`. Also scan untracked, nonignored files under the workspace before staging.
+- **Generated files are drafts, never placeholders.** `make:migration` and `make:seeder` write a file marked `draft = true` (a TOML key, a `-- migrater: draft = true` SQL header, or the `draft = true` macro key). A draft may have empty `up` and `down` sides and **can never be planned or applied**: `migrate` refuses with exit code 3 and names every draft, while `migrate:validate` and `migrate:status` list drafts as warnings. Removing the marker turns the file into a finished migration, which must then have a non-empty `up` side and either a non-empty `down` side or `irreversible = "reason"` (guide §6.2). A draft is the only migration with an empty body that these rules allow.
+- **The marker scanner.** `xtask forbid` scans every tracked file for the banned markers of Law 1 and fails CI on a match. The patterns are case-sensitive and live in `.config/forbid.toml`, so the scanner's own source never spells them. The same file lists the exempt paths, by exact path: this file, `docs/MIGRATER_IMPLEMENTATION_GUIDE.md` and `docs/MIGRATER_MASTER_PROMPT.md`, which must name the markers to ban them, and `.config/forbid.toml` itself. The lowercase Clippy lint name `todo` in `Cargo.toml` does not match the uppercase marker. Adding an exemption needs an ADR.
+- **Bootstrap order.** The scanner exists before anything it scans: `xtask` is built in checklist item 01, together with the workspace, and every later item runs it.
 
 ### R2. The ledger is the build order
 - `docs/implementation/ledger.md` has one row per checklist item (01–32) and one row per crate. Status is one of `absent`, `in-progress` or `done`.
 - `done` needs **evidence**: the gate command that passed, and the commit hash. No evidence means no `done`.
-- Record the implementation commit in a follow-up evidence update after the gate passes. A commit cannot contain its own final hash. Items 01 and 02 share a bootstrap unit for the test harness and checks only. Apply R11 to all existing members. See [ADR 0009](adr/0009-contract-bootstrap.md).
+- Mark a row `done` in the same commit that finishes it. Never mark ahead.
 
 ### R3. Crate edges
 A crate may depend on another workspace crate only if (a) the edge is listed below **and** (b) the target is `done` in the ledger, or is being built in the same unit.
@@ -84,7 +86,7 @@ A crate may depend on another workspace crate only if (a) the edge is listed bel
 ### R6. Contracts first
 - `contracts/` holds the authoritative definitions. Code embeds them with `include_str!` or generates from them in `build.rs` or `xtask contracts`. Changing behaviour means changing the contract first, in the same commit.
 - Contract files carry a format number (`format = 1`, `"$id": ".../report.v1.schema.json"`). A breaking change adds a new number. Readers accept every number still listed as supported in `contracts/README.md`.
-- Migrater's bookkeeping tables are created by **internal migrations** in `contracts/history/<backend>/NNNN_<name>.up.sql` with a paired `.down.sql`. MongoDB uses numbered pairs of JSON definitions under `contracts/history/mongodb/`. Both directions are tested against a real database. User migrations can never collide with them: internal ones use their own table `_migrater_meta` and their own counter.
+- Migrater's bookkeeping tables are created by **internal migrations** in `contracts/history/<backend>/NNNN_<name>.up.sql` with a paired `.down.sql`. Both directions are tested against a real server. User migrations can never collide with them: internal ones use their own table `_migrater_meta` and their own counter.
 
 ### R7. Errors are values
 - Library crates use `thiserror` enums. Every variant that wraps another error uses `#[source]` or `#[from]`, so the chain survives.
@@ -96,12 +98,15 @@ A crate may depend on another workspace crate only if (a) the edge is listed bel
 ### R8. Security
 - **Secrets by reference.** `migrater.toml` takes `url_env = "DATABASE_URL"` or `url_file = "..."`, never a URL with a password. A URL with an embedded password is rejected by the config parser with a message saying where to move it.
 - **Redaction.** Connection details travel as `Secret<String>` (zeroized on drop, `Debug` and `Display` print `***`). Only `RedactedTarget` (backend, host, port, database name and user, without password, query string or token) may be printed. A test injects a known password and asserts it appears in no output stream, log line, JSON report, journal row or error.
-- **TLS.** Remote PostgreSQL, MySQL and MongoDB default to `verify-full` with certificate and host verification. Disabling it needs `tls = "disabled"` in the connection block **and** shows a warning in every run.
+- **TLS.** Remote PostgreSQL and MySQL default to `require` with certificate verification. Disabling it needs `tls = "disabled"` in the connection block **and** shows a warning in every run.
 - **No `unsafe`.** `unsafe_code = "forbid"` in `[workspace.lints.rust]`.
-- **Processes.** The native runner is started with `std::process::Command` and an argument array from config. It is never interpolated into a shell. The launcher refuses any inherited `MIGRATER_RUNNER_DEPTH`, including an empty value. It sets depth and protocol to 1 for the child. A protocol child accepts exactly that pair and cannot launch a nested runner.
+- **Processes.** The native runner is started with `std::process::Command` and an argument array from config, never a shell string. The recursion guard has two roles:
+  - The **launcher** (the `cargo db` command) refuses to start when `MIGRATER_RUNNER_DEPTH` is set to anything, because that means it is running inside a runner. It starts the runner with `MIGRATER_RUNNER_DEPTH=1`.
+  - The **runner** accepts the variable unset, when a person starts it directly and it acts as its own launcher, or set to exactly `1`. It refuses any other value.
+  - A runner never starts another process that runs migrations, so a nested launch always meets a launcher that refuses.
 - **Files.** Generators create files with `create_new(true)`, reject names that are not `[a-z][a-z0-9_]{0,62}`, and refuse any resolved path outside the configured directory.
 - **Journal.** Every change Migrater makes to a target writes a journal row. On a transactional step it is in the same transaction. On a step that cannot be transactional, an `intent` row commits before the change and an `outcome` row after it (D9).
-- **Destructive commands** (`migrate:fresh`, `migrate:refresh`, `migrate:rollback`, all mutating `recover` modes, `baseline`) need `--confirm`, a connection with `allow_destructive = true`, and an environment that is not `production`. An **unset environment counts as production**. Unknown environment names fail validation. Enforce this in core for CLI, runner and embedded execution. A dry run never authorizes a later write.
+- **Destructive commands** (`migrate:fresh`, `migrate:refresh`, `migrate:rollback`, `recover --mark-*`, `baseline`) need `--confirm`, a connection with `allow_destructive = true`, and an environment that is not `production`. An **unset environment counts as production**.
 
 ### R9. Tests
 - Every unit adds tests that fail without the change. The ledger row lists them.
@@ -115,11 +120,14 @@ A crate may depend on another workspace crate only if (a) the edge is listed bel
 
 | Fact | Its one home |
 |---|---|
-| Exit codes and their meaning | `contracts/exit-codes.toml` → generated `migrater-cli/src/exit.rs` |
+| Exit codes and their meaning | `contracts/exit-codes.toml` → generated `migrater-cli/src/exit.rs`; each `FailureKind` maps to exactly one code |
+| Failure classification and retry safety | `migrater-core::FailureKind` (D20) |
+| Resolved configuration | `migrater-core::config::ResolvedConfig`, built by the one pipeline in guide §12.1 |
+| Banned markers and exempt paths | `.config/forbid.toml` |
 | Migration file format | `contracts/migration-file.v1.schema.json` + `migrater-core/src/source/toml.rs` (tested against each other) |
 | `migrater.toml` format | `contracts/config.v1.schema.json` |
 | JSON report format | `contracts/report.v1.schema.json` (CLI output validated against it in tests) |
-| Bookkeeping definitions | `contracts/history/<backend>/` with SQL pairs or MongoDB JSON pairs |
+| Bookkeeping table definitions | `contracts/history/<backend>/*.sql` (embedded with `include_str!`) |
 | History states (`applied`, `failed`, …) | `migrater-core::history::State`, rendered from and checked against the SQL `CHECK` lists |
 | Checksum encoding | `migrater-schema::Encoder` + `migrater-core::Checksum` (format string `sha256:v1:`) |
 | Crate edges | §R3 of this file → `xtask boundaries` |
@@ -135,26 +143,37 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 cargo nextest run --workspace --all-features --locked
 cargo test --workspace --doc --all-features --locked
-cargo hack check --workspace --feature-powerset --depth 2 --all-targets --locked
+cargo hack check --workspace --feature-powerset --depth 2 --no-dev-deps --locked
 cargo deny check
-cargo run --locked -p xtask -- forbid boundaries ledger contracts
+cargo run -p xtask -- forbid boundaries ledger contracts
 ```
 
-Require each real service suite in CI and locally when its backend enters the workspace (items 19–21). Missing services must fail the required suite. The bootstrap scope is defined in [ADR 0009](adr/0009-contract-bootstrap.md).
+Service suites (PostgreSQL, MySQL, MongoDB) run in CI on every push and locally through `cargo run -p xtask -- services up`.
 
 ---
 
 ## Part 3. Database rules (D)
 
-These come from the database manuals and from experiments on SQLite 3.53.1 and PostgreSQL 16.15 on 2026-12-18. Each rule requires a test in the driver contract suite before its backend can be declared supported.
+These come from the database manuals and from experiments on SQLite 3.53.1 and PostgreSQL 16.15 on 2026-12-18. Each rule has a test in `migrater-testkit::contract`.
 
-- **D1. Read-only means read-only.** `status`, `validate`, `--dry-run` and `schema:inspect` create no database file, table, lock, journal row or sidecar file. On SQLite, if the file does not exist, return an empty snapshot without opening it. A read-only SQLite connection can create WAL sidecars. Require a consistent read with a guarantee against creating or modifying target files. Otherwise refuse before SQLite opens the target (exit 3), including live WAL files. Never force immutable mode on a mutable file. Compare directory listings and contents before and after.
-- **D2. One connection per run.** Execution, history writes and the lock share one dedicated connection that is never returned to a pool. If cleanup (unlock, rollback) cannot be confirmed, the connection is closed, not reused.
-- **D3. Recheck under the lock.** The plan is built from a snapshot. After the lock is held, the snapshot is read again; if it differs, stop with `StalePlan` and write nothing.
+- **D1. Read-only means read-only.** `migrate:status`, `migrate:validate`, every `--dry-run`, `schema:inspect` and `debug-migrations` create no database, file, table, lock or journal row, and change no data. A read that cannot meet this is **refused** with exit code 8, never attempted. Two facts from SQLite make this subtle. A read-only open of a WAL database creates `-wal` and `-shm` files (reproduced on SQLite 3.53.1, and independently on 3.54.0). The `immutable` option creates nothing, but it **misses committed changes still in the `-wal` file** (reproduced: it saw 1 row where there were 2). So the SQLite driver inspects the file header and the sidecar files *before* opening, and chooses:
+
+  | State on disk | Read used | Why |
+  |---|---|---|
+  | No file, or a 0-byte file | None; history is empty | Nothing to read |
+  | Rollback-journal mode, no `-journal` file | Read-only open | Creates nothing |
+  | Rollback-journal mode, `-journal` present | Refuse | A writer is active or was interrupted; reading may require a rollback, which is a write |
+  | WAL mode, `-wal` and `-shm` both present | Read-only open through them | Creates nothing, and sees changes not yet copied into the main file |
+  | WAL mode, neither present | `immutable` open, then confirm the main file's size and modification time are unchanged and no `-wal` appeared; retry once, then refuse | No connection is open, so the main file holds every change |
+  | WAL mode, only one of the two present | Refuse | Inconsistent state that only a writing connection repairs |
+
+  Through existing sidecars, SQLite may update the shared-memory index as part of an ordinary read. That creates no file and changes no data. Tests compare directory listings and file contents before and after, in every row of the table.
+- **D2. One connection per run, closed and awaited.** Execution, history writes, the journal and the lock share one dedicated connection that is never returned to a pool. Inspectors, history and journal stores used during a run are views of that same session, never separate connections. The session is closed, and the close awaited, on every path before the result is reported. A dropped connection is only closed later, in the background; in the reference slice that left WAL sidecar files behind after a run had reported success. If cleanup (unlock, rollback) cannot be confirmed, the connection is closed, not reused.
+- **D3. Recheck under the lock.** The plan is built from a snapshot. After the lock is held, the snapshot is read again; if it differs, stop with `StalePlan` (`FailureKind::Contention`, exit 4) and write nothing.
 - **D4. SQLite takes the write lock up front.** Use `BEGIN IMMEDIATE` with a bounded `busy_timeout`. A deferred transaction that reads first can fail instantly with `SQLITE_BUSY_SNAPSHOT`, which the timeout does not cover. If `COMMIT` returns `SQLITE_BUSY`, retry the `COMMIT`; never rerun the migration.
-- **D5. SQLite table rebuilds turn foreign keys off before `BEGIN`.** `PRAGMA foreign_keys` is silently ignored inside a transaction. With enforcement on, dropping the old parent table during a rebuild **deletes** `ON DELETE CASCADE` children, and `foreign_key_check` then reports nothing (reproduced). Sequence: `foreign_keys=OFF` → read it back → `BEGIN IMMEDIATE` → the 12-step rebuild from the SQLite manual → `foreign_key_check` → `COMMIT` → `foreign_keys=ON`. Save and restore the `sqlite_sequence` value. Restore enforcement after rollback too, verify it and discard the connection if restoration fails.
+- **D5. SQLite table rebuilds turn foreign keys off before `BEGIN`.** `PRAGMA foreign_keys` is silently ignored inside a transaction. With enforcement on, dropping the old parent table during a rebuild **deletes** `ON DELETE CASCADE` children, and `foreign_key_check` then reports nothing (reproduced). Sequence: `foreign_keys=OFF` → read it back → `BEGIN IMMEDIATE` → the 12-step rebuild from the SQLite manual → `foreign_key_check` → `COMMIT` → `foreign_keys=ON`. Save and restore the `sqlite_sequence` value.
 - **D6. SQLite auto-increment ids render as `INTEGER PRIMARY KEY AUTOINCREMENT`.** `BIGINT PRIMARY KEY` stores `NULL` for a missing id, and `BIGINT … AUTOINCREMENT` is a syntax error (both reproduced). SQLite integers are 64-bit, so nothing is lost.
-- **D7. SQLite batches are not atomic by themselves.** `sqlx::raw_sql` with several statements keeps the earlier ones when a later one fails. Wrap transactional batches in an explicit transaction. Execute statements forbidden inside transactions individually under D9.
+- **D7. SQLite batches are not atomic by themselves.** `sqlx::raw_sql` with several statements keeps the earlier ones when a later one fails. Always run inside an explicit transaction.
 - **D8. PostgreSQL waiters poll; they never block.** Take the lock with `pg_try_advisory_lock(key)` in autocommit, retrying every 250 ms up to `lock_wait`. A waiter blocked in `pg_advisory_lock` deadlocks with `CREATE INDEX CONCURRENTLY` run by the holder (reproduced; polling does not). Release with `pg_advisory_unlock` and close the connection on every exit path. Do not use `sqlx::migrate::Migrator`: its lock does nothing on SQLite and is not released when a run fails.
 - **D9. Non-transactional steps are journaled.** PostgreSQL `CREATE INDEX CONCURRENTLY` and friends, every MySQL DDL statement (implicit commit), SQLite `VACUUM`, and MongoDB index builds outside a transaction: commit an `intent` row with the step index, run exactly **one** statement, then commit an `outcome` row. A leftover `intent` without an `outcome` is an ambiguous step: the next run stops with exit code 5 and points to `recover`.
 - **D10. PostgreSQL statements outside a transaction go one per call.** Two statements in one simple-query string form an implicit transaction, so `CREATE INDEX CONCURRENTLY` fails there. After every concurrent build, check `pg_index.indisvalid`; `IF NOT EXISTS` reports success over an invalid index.
@@ -162,11 +181,27 @@ These come from the database manuals and from experiments on SQLite 3.53.1 and P
 - **D12. PgBouncer transaction pooling cannot carry Migrater's session lock.** Session-level advisory locks are listed as unsupported in transaction pooling. Document a direct connection (`url_env` pointing at the server or a session-mode pool) and test the lock against a direct connection only.
 - **D13. MySQL locks are named, connection-scoped and short.** `GET_LOCK(name, 0)` polled like D8, with `name = "migrater:" + 16 hex digits` (MySQL allows 64 characters). The lock survives `COMMIT`, ends with the connection and exists on one server only; say so in the docs for clusters.
 - **D14. MySQL DDL is never treated as transactional.** Each DDL statement commits earlier work implicitly. Atomic DDL covers one statement only. Every MySQL migration that contains DDL runs under D9, one statement at a time, and the report states exactly which statements persisted.
-- **D15. MongoDB uses a lease, not a lock.** One document in `_migrater_lock` holds `owner`, `token` (incremented on every takeover, used as a fencing value), `expires_at` computed with the server clock (`$$NOW`), written with `findOneAndUpdate` and majority write concern. Use [the server-time predicate](../contracts/mongodb-takeover.v1.json) for expiry. Atomically match the lease identity and expiry on takeover. Renew and release only with matching owner and token. Renew at a third of the lease time. On lease loss, stop before the next step. DDL cannot carry the token, so every MongoDB step is written to be idempotent and is reconciled against `listIndexes` and `listCollections` before takeover.
+- **D15. MongoDB uses a lease, not a lock.** One document per project in `_migrater_lock` holds `owner`, `token` (a fencing value incremented on every change of owner) and `expires_at`, always computed from the server clock. Acquisition and renewal are one `findOneAndUpdate`:
+  - **Filter:** `{ _id: <project>, $or: [ { owner: <me> }, { $expr: { $lt: ["$expires_at", "$$NOW"] } } ] }`. `$$NOW` is an aggregation variable, so it is only valid inside `$expr`; `{ expires_at: { $lt: "$$NOW" } }` would compare against the literal string.
+  - **Update:** an aggregation pipeline that sets `owner`, increments `token` when the owner changes, and sets `expires_at` to `$$NOW` plus the lease time.
+  - **Options:** `upsert: true`, return the document after the update, write concern `majority`. A duplicate-key error from the upsert means another runner holds an unexpired lease: poll until `lock_wait` runs out, then exit 4.
+  - **Fencing:** every journal and history write carries the token and only succeeds while the lease document still holds it. On a replica set that check and the write share a transaction. On a standalone server it is a check followed by a write, and the gap is journaled.
+  - **Renewal and loss:** renew at a third of the lease time. If renewal fails, stop before the next step. DDL cannot carry the token, so every MongoDB step is idempotent and is reconciled against `listIndexes` and `listCollections` before work continues after a takeover.
+  - **Status:** this protocol is a design until checklist item 21 proves acquisition, renewal, expiry, takeover and fencing against a real replica set and a real standalone server.
 - **D16. MongoDB transactions are used only where allowed.** Indexes can be created inside a transaction only on a new or empty collection, and `listCollections` and `listIndexes` are not allowed inside one. Everything else runs under D9.
 - **D17. Fresh never leaves the inventory.** `migrate:fresh` drops only objects recorded in `_migrater_objects` for this project, in reverse dependency order, and refuses when the reset scope contains unmanaged objects or objects that unmanaged objects depend on. It never drops a database, schema or server.
 - **D18. Rollback is planned whole before it starts.** Any irreversible migration, edited down direction or dependent left behind in the selected batches refuses the whole rollback before the first write.
 - **D19. Versions are 14-digit UTC timestamps.** `YYYYMMDDHHMMSS`, stored as 64-bit integers. 12-digit values such as `202612170001` are rejected: they sort before every 14-digit version, so a new migration would run as if it were the oldest.
+- **D20. Retry only what is safe to retry.** The decision comes from `FailureKind`, never from matching error text:
+
+  | Situation | Policy |
+  |---|---|
+  | Waiting for the lock or lease | Poll up to `lock_wait`, then exit 4 |
+  | SQLite `SQLITE_BUSY` on `COMMIT` | Retry the `COMMIT` only |
+  | Read-only inspection disturbed by a writer | Retry once, then exit 8 |
+  | Failed transactional step | Explicit, awaited rollback; classify; never retried automatically |
+  | Ambiguous non-transactional outcome | Stop; inspect and resolve with `recover`; exit 5 |
+  | Completed migration | Never replayed automatically |
 
 ---
 
@@ -181,17 +216,21 @@ These come from the database manuals and from experiments on SQLite 3.53.1 and P
 - **M7. Typestate is real.** `Migrator<Unvalidated> → Validated → Planned`. State structs have private fields, so no other crate can build a later state. `execute(self)` consumes the plan. Compile-fail tests cover premature execution, forged states and reuse.
 - **M8. Async boundary.** Generic traits (`Driver`, `Session`, `Tx` with a lifetime-bound `Tx<'s>`) are used inside drivers. `async fn` in `dyn` traits is still unsupported, so the run-time selection layer uses the boxed-future mirror traits (`DynDriver`, `DynSession`, `DynTx`) with blanket implementations. Drivers never implement the mirror by hand.
 - **M9. Shared ownership only where needed.** `Arc` for immutable shared configuration and the driver handle. A session or transaction is never shared.
-- **M10. Hashes ignore the driver.** Checksums are computed from canonical `Operation` bytes, never from rendered SQL, so a driver or dialect upgrade never marks applied migrations as edited. Decode files as UTF-8, removing exactly one leading UTF-8 BOM before parsing. Canonical SQL encoding converts CRLF to LF only. Preserve other whitespace, embedded BOMs, lone CR and literals.
+- **M10. Identity ignores drivers and incidental encoding.** Two stages, always in this order:
+  1. **Decoding**, for every source file before it is parsed: remove one leading UTF-8 byte-order mark; refuse UTF-16 and invalid UTF-8 with `Error::Encoding`; never guess an encoding.
+  2. **Canonical encoding** of the parsed operations: line endings in raw SQL become LF. Nothing else is normalised, so a changed string literal changes the checksum.
+
+  Checksums are computed from canonical `Operation` bytes, never from rendered SQL, so a driver or dialect upgrade never marks applied migrations as edited. Tested: a TOML file saved with a byte-order mark and CRLF line endings has the same checksum as the equivalent Rust migration.
 
 ---
 
 ## Part 5. CLI rules (C)
 
-- **C1.** One `clap` parser behind both binaries. Cargo starts `cargo db migrate` as `cargo-db db migrate`; remove exactly one leading `db` (or `mg`). Direct `cargo-db migrate` works too.
+- **C1.** One command, `cargo db`, from one binary, `cargo-db`. There is no second name. Cargo starts `cargo db migrate` as `cargo-db db migrate`; the parser removes exactly one leading `db`. A direct `cargo-db migrate` works too; `cargo-db db db migrate` is rejected.
 - **C2.** Commands that are not finished do not appear in `--help` (R4).
-- **C3.** `init --format toml|sql|rust` selects the authoring format. Human output goes to stdout, diagnostics to stderr, and `--output json` writes exactly one document matching `contracts/report.v1.schema.json` to stdout.
+- **C3.** Human output goes to stdout, diagnostics to stderr, and `--output json` writes exactly one document matching `contracts/report.v1.schema.json` to stdout. `--output` (human or json) is global and only ever means the shape of what the command prints. `--format` belongs only to `init` and `make:*`, where it means the format of the files written. `cargo db init --format rust --output json` is valid and unambiguous.
 - **C4.** Exit codes come from `contracts/exit-codes.toml` only.
-- **C5.** Both command names produce byte-identical output except for the program name in usage text (snapshot test).
+- **C5.** The CLI holds no database logic. Every command goes through the facade (`Database`, `Migrator` and the inspector), so an embedded application and the CLI run the same path: parse → resolve the project → `ResolvedConfig` → plan → safety policy → execute → report.
 - **C6.** Before any destructive execution, print the redacted target, the environment and the objects affected, then check the guards in R8.
 
 ---

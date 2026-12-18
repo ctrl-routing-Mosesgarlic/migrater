@@ -102,7 +102,7 @@ fn discover(dir: &Path) -> Result<Vec<Fixture>> {
         if !names.insert(name.to_owned()) || !versions.insert(version) {
             return Err("duplicate identity".into());
         }
-        if m["up"] == json!([]) && m["down"] == json!([]) {
+        if m["draft"] == true {
             continue;
         }
         let op = &m["up"][0];
@@ -197,7 +197,7 @@ fn generation_and_discovery_share_one_path_and_identity() -> Result {
     fs::write(
         &bad,
         format!(
-            "format=1\nname='duplicate'\nversion={}\nup=[]\ndown=[]",
+            "format=1\nname='duplicate'\nversion={}\ndraft=true\nup=[]\ndown=[]",
             source[0].version
         ),
     )?;
@@ -218,7 +218,7 @@ fn drafts_validate_identity_and_cannot_satisfy_dependencies() -> Result {
         fs::write(
             path.join(filename(version, name)),
             format!(
-                "format=1\nname='{name}'\nversion={version}\nbackends=['{backend}']\nup=[]\ndown=[]"
+                "format=1\nname='{name}'\nversion={version}\nbackends=['{backend}']\ndraft=true\nup=[]\ndown=[]"
             ),
         )?;
     }
@@ -231,7 +231,7 @@ fn drafts_validate_identity_and_cannot_satisfy_dependencies() -> Result {
         let file = path.join(filename(v, name));
         fs::write(
             &file,
-            format!("format=1\nname='{name}'\nversion={v}\nup=[]\ndown=[]"),
+            format!("format=1\nname='{name}'\nversion={v}\ndraft=true\nup=[]\ndown=[]"),
         )?;
         assert_eq!(
             discover(path)

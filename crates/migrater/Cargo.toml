@@ -1,0 +1,25 @@
+[package]
+name = "migrater"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = ["sqlite", "macros"]
+sqlite = ["dep:migrater-sql", "migrater-sql/sqlite"]
+macros = ["dep:migrater-macros"]
+
+[dependencies]
+migrater-core.workspace = true
+migrater-schema.workspace = true
+migrater-macros = { workspace = true, optional = true }
+migrater-sql = { workspace = true, optional = true }
+
+[dev-dependencies]
+sqlx = { workspace = true, features = ["sqlite-bundled"] }
+tempfile.workspace = true
+tokio.workspace = true

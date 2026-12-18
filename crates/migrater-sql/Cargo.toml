@@ -1,0 +1,17 @@
+[package]
+name = "migrater-sql"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+sqlite = ["sqlx/sqlite-bundled"]
+
+[dependencies]
+migrater-core.workspace = true
+migrater-schema.workspace = true
+sqlx.workspace = true

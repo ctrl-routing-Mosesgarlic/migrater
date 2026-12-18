@@ -8,3 +8,4 @@ contention = 4
 recovery_required = 5
 refused_guard = 6
 configuration = 7
+read_refused = 8

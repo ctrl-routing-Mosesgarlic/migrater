@@ -51,7 +51,7 @@ fn parse<'a>(name: &str, args: &'a [&'a str]) -> std::result::Result<Invocation,
 }
 #[test]
 fn cargo_aliases_keep_preview_and_separate_output_from_authoring() -> Result {
-    for name in ["db", "mg"] {
+    for name in ["db"] {
         assert!(matches!(
             parse(name, &["init"])?.action,
             Action::Init {
@@ -162,8 +162,11 @@ fn cli_then_environment_then_file_then_defaults() -> Result {
 }
 #[test]
 fn drafts_reversible_and_irreversible_are_disjoint() -> Result {
-    let mut m = json!({"format":1,"name":"delta","version":20261217000100_i64,"up":[],"down":[]});
+    let mut m = json!({"format":1,"name":"delta","version":20261217000100_i64,"draft":true,"up":[],"down":[]});
     validate("migration-file", &m)?;
+    m["draft"] = json!(false);
+    assert!(validate("migration-file", &m).is_err(), "a finished migration needs an up side");
+    m.as_object_mut().unwrap().remove("draft");
     m["irreversible"] = json!("reason");
     assert!(validate("migration-file", &m).is_err());
     m["up"] = json!([{"op":"drop_table","table":"users"}]);
@@ -283,13 +286,13 @@ fn first_child_only_and_single_terminal_report() -> Result {
     assert!(frames(&[json!({"type":"hello","protocol":2})]).is_err());
     let codes = read_toml(root().join("contracts/exit-codes.toml"))?;
     let codes = codes["codes"].as_object().unwrap();
-    assert_eq!(codes.len(), 8);
+    assert_eq!(codes.len(), 9);
     assert_eq!(
         codes
             .values()
             .filter_map(Value::as_u64)
             .collect::<BTreeSet<_>>(),
-        (0..=7).collect()
+        (0..=8).collect()
     );
     let guide = fs::read_to_string(root().join("docs/MIGRATER_IMPLEMENTATION_GUIDE.md"))?;
     for (name, code) in codes {
@@ -305,7 +308,7 @@ pub(super) fn project_path(config: &Path) -> Result<PathBuf> {
 #[test]
 fn guide_examples_conform_to_the_published_schemas() -> Result {
     let guide = fs::read_to_string(root().join("docs/MIGRATER_IMPLEMENTATION_GUIDE.md"))?;
-    for (heading, kind, count) in [("12.1", "config", 1), ("12.2", "migration-file", 2)] {
+    for (heading, kind, count) in [("12.1", "config", 1), ("12.2", "migration-file", 3)] {
         let section = guide
             .split_once(&format!("### {heading} "))
             .ok_or("missing guide heading")?

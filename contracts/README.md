@@ -9,7 +9,7 @@ Run `cargo xtask contracts` from the Migrater workspace. It runs the [integratio
 | [Configuration v1](config.v1.schema.json) | Named targets, reference-only remote URLs, SQLite paths, unknown keys, selected connection precedence, relative migration path and safe defaults |
 | [Migration v1](migration-file.v1.schema.json) | Explicit and single-table shorthand TOML, draft and reversal rules, create table, drop table and drop column shapes |
 | [Seeder v1](seeder-file.v1.schema.json) | Named row sets and invalid rows. Execution belongs to item 28 |
-| [Exit codes](exit-codes.toml) and [report v1](report.v1.schema.json) | Unique codes 0–7, guide agreement and terminal report validation |
+| [Exit codes](exit-codes.toml) and [report v1](report.v1.schema.json) | Unique codes 0–8, guide agreement and terminal report validation |
 | [Runner protocol](runner-protocol.v1.md), [request](runner-request.v1.schema.json) and [frames](runner-frame.v1.schema.json) | Depth, protocol, request shape, frame order and terminal status |
 | [Execution policy](execution.v1.toml) | Destructive command classification and permitted retry units. Only mutating recovery modes are destructive |
 | [Bookkeeping v1](history/sqlite/0001_bookkeeping.up.sql) and [inverse](history/sqlite/0001_bookkeeping.down.sql) | Real SQLite tables, inventory, journal, constraints, round trips and transaction visibility |
@@ -23,7 +23,7 @@ Item 01 owns these tests. Each listed increment must keep the same assertions an
 
 | Owning items | Observation and required behaviour | Test module and case |
 |---|---|---|
-| 03, 16, 29 | Both Cargo names share parsing. Preserve dry run, validate batch counts and keep authoring and output flags independent | [formats](../crates/migrater-testkit/tests/formats/mod.rs) · `cargo_aliases_keep_preview_and_separate_output_from_authoring` |
+| 03, 16, 29 | The one Cargo name, `cargo db`, parses once. Preserve dry run, validate batch counts and keep authoring and output flags independent | [formats](../crates/migrater-testkit/tests/formats/mod.rs) · `cargo_aliases_keep_preview_and_separate_output_from_authoring` |
 | 04 | Two Java consumers chose different values from the same inputs. Resolve CLI over environment over file over defaults, reject unknowns and avoid leaking values | formats · `cli_then_environment_then_file_then_defaults`, `guide_examples_conform_to_the_published_schemas` |
 | 05, 06, 08, 10 | Generated SQL and document names failed discovery. Use one directory, exclusive creation, valid timestamps and matching unique identities. Use a single typed dependency list | [lifecycle](../crates/migrater-testkit/tests/lifecycle/mod.rs) · `generation_and_discovery_share_one_path_and_identity`, `drafts_validate_identity_and_cannot_satisfy_dependencies` |
 | 06, 08, 09, 28 | Drafts, reversibility, seed rows and BOM decoding | formats · `drafts_reversible_and_irreversible_are_disjoint`, `sql_decoding_strips_one_bom_and_normalizes_only_crlf` |
@@ -42,4 +42,4 @@ The [observations](../fixtures/regressions/observations.toml) retain synthetic o
 
 The Java compilation conflicts involved two incompatible dependency return types and two configuration getters with identical erasure. In Rust the test parser decodes dependencies as one list and selects named connections through a typed resolution function. Items 04 and 06 must enforce these contracts in the public API. The consumer lookup test does not add application validation to Migrater.
 
-Only SQLite executes against a database here. The remaining drivers, installed Cargo binaries, native runner process, portable checksums and full recovery protocol need separate acceptance evidence in the [ledger](../docs/implementation/ledger.md).
+Only SQLite executes against a database here. The remaining drivers, installed `cargo-db` binary, native runner process, portable checksums and full recovery protocol need separate acceptance evidence in the [ledger](../docs/implementation/ledger.md).
