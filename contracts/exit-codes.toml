@@ -1,0 +1,10 @@
+format = 1
+[codes]
+ok = 0
+execution_failed = 1
+usage = 2
+refused_plan = 3
+contention = 4
+recovery_required = 5
+refused_guard = 6
+configuration = 7

@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "urn:migrater:seeder-file:v1",
+  "type": "object", "required": ["format","name","table","rows"], "additionalProperties": false,
+  "properties": {
+    "format": {"const": 1},
+    "name": {"$ref": "#/$defs/name"}, "table": {"$ref": "#/$defs/name"},
+    "depends_on": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/name"}},
+    "rows": {"type": "array", "items": {"type": "object", "minProperties": 1,
+      "propertyNames": {"$ref": "#/$defs/name"}, "additionalProperties": {"type": ["string","number","boolean"]}}}
+  },
+  "$defs": {"name": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,62}$"}}
+}

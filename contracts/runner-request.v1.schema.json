@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:migrater:runner-request:v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["protocol", "command", "connection"],
+  "properties": {
+    "protocol": {"const": 1},
+    "command": {"type": "string", "pattern": "^[a-z][a-z:-]*$"},
+    "connection": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,62}$"}
+  }
+}

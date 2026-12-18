@@ -1,0 +1,23 @@
+# Results from the isolated 2026-12-18 probes. Each value describes an observed fault.
+format = 1
+[validation]
+ignored_queries = 0
+duplicate_accepted = true
+missing_executor_accepted = true
+default_column = "id"
+[retry]
+max_retries = 2
+success_calls = 3
+[configuration]
+os = "os_demo"
+dotenv = "file_demo"
+databasev1 = "file_demo"
+support = "os_demo"
+[discovery]
+sql = "sql/V20261218070752CreateUsersTable.java"
+nosql = "nosql/V20261218070752CreateUsersCollection.java"
+sql_matches = 0
+nosql_accepted = false
+[sqlite]
+drop = "-- SQLite DROP COLUMN requires table recreation: obsolete;"
+composite = "CREATE TABLE pair(a INTEGER PRIMARY KEY,b INTEGER,PRIMARY KEY(a,b))"

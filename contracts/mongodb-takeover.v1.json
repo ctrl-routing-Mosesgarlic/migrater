@@ -1,0 +1,1 @@
+{"$expr":{"$lt":["$expires_at","$$NOW"]}}

@@ -1,0 +1,14 @@
+format = 1
+project = "forge"
+default_connection = "local"
+migrations = "migrations"
+
+[connections.local]
+backend = "sqlite"
+path = "demo.db"
+environment = "test"
+allow_destructive = true
+
+[connections.remote]
+backend = "postgres"
+url_env = "FORGE_DATABASE_URL"

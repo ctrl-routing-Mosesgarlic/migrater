@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:migrater:config:v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "project", "default_connection", "connections"],
+  "properties": {
+    "format": {"const": 1},
+    "project": {"$ref": "#/$defs/name"},
+    "default_connection": {"$ref": "#/$defs/name"},
+    "migrations": {"$ref": "#/$defs/path", "default": "database/migrations"},
+    "seeders": {"$ref": "#/$defs/path", "default": "database/seeders"},
+    "runner": {
+      "type": "object", "additionalProperties": false, "required": ["command"],
+      "properties": {"command": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}}}
+    },
+    "connections": {
+      "type": "object", "minProperties": 1,
+      "propertyNames": {"$ref": "#/$defs/name"},
+      "additionalProperties": {"$ref": "#/$defs/connection"}
+    }
+  },
+  "$defs": {
+    "name": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,62}$"},
+    "path": {"type": "string", "minLength": 1, "not": {"pattern": "://"}},
+    "duration": {"type": "string", "pattern": "^[1-9][0-9]*(ms|s|m)$"},
+    "connection": {
+      "type": "object", "required": ["backend"], "additionalProperties": false,
+      "properties": {
+        "backend": {"enum": ["sqlite", "postgres", "mysql", "mongodb"]},
+        "path": {"$ref": "#/$defs/path"},
+        "url_env": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"},
+        "url_file": {"$ref": "#/$defs/path"},
+        "environment": {"enum": ["development", "test", "staging", "production"], "default": "production"},
+        "allow_destructive": {"type": "boolean", "default": false},
+        "schema": {"$ref": "#/$defs/name"},
+        "tls": {"enum": ["verify-full", "disabled"], "default": "verify-full"},
+        "lock_wait": {"$ref": "#/$defs/duration"},
+        "statement_lock_timeout": {"$ref": "#/$defs/duration"}
+      },
+      "if": {"properties": {"backend": {"const": "sqlite"}}},
+      "then": {"required": ["path"], "properties": {"url_env": false, "url_file": false, "tls": false}},
+      "else": {"properties": {"path": false}, "oneOf": [{"required": ["url_env"]}, {"required": ["url_file"]}]}
+    }
+  }
+}

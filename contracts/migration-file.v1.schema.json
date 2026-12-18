@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:migrater:migration-file:v1",
+  "type": "object", "required": ["format", "version"], "additionalProperties": false,
+  "properties": {
+    "format": {"const": 1},
+    "version": {"type": "integer", "minimum": 19700101000000, "maximum": 99991231235959},
+    "name": {"$ref": "#/$defs/name"},
+    "priority": {"type": "integer", "minimum": -2147483648, "maximum": 2147483647},
+    "depends_on": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^([a-z][a-z0-9_]{0,62}|[0-9]{14})$"}},
+    "transaction": {"enum": ["required", "preferred", "disabled"]},
+    "backends": {"type": "array", "uniqueItems": true, "minItems": 1, "items": {"enum": ["sqlite","postgres","mysql","mongodb"]}},
+    "irreversible": {"type": "string", "pattern": "\\S"},
+    "up": {"$ref": "#/$defs/operations"},
+    "down": {"$ref": "#/$defs/operations"},
+    "table": {"$ref": "#/$defs/name"},
+    "columns": {
+      "type": "object", "propertyNames": {"$ref": "#/$defs/name"},
+      "minProperties": 1, "properties": {"timestamps": {"type": "boolean"}},
+      "additionalProperties": {"type": "string", "pattern": "^(id|boolean=(true|false)|(string|text|boolean|integer|big_integer|timestamp)(!|!unique)?)$"}
+    }
+  },
+  "oneOf": [
+    {"required": ["table","columns"], "properties": {"up": false, "down": false, "irreversible": false}},
+    {
+      "required": ["name","up"], "properties": {"table": false, "columns": false},
+      "oneOf": [
+        {"required": ["down"], "properties": {"up": {"maxItems": 0}, "down": {"maxItems": 0}, "irreversible": false}},
+        {"required": ["down"], "properties": {"up": {"minItems": 1}, "down": {"minItems": 1}, "irreversible": false}},
+        {"required": ["irreversible"], "properties": {"up": {"minItems": 1}, "down": {"maxItems": 0}}}
+      ]
+    }
+  ],
+  "$defs": {
+    "name": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,62}$"},
+    "column": {
+      "type": "object", "additionalProperties": false, "required": ["name", "type"],
+      "properties": {
+        "name": {"$ref": "#/$defs/name"},
+        "type": {"enum": ["id","integer","big_integer","string","boolean","text","timestamp"]},
+        "unique": {"type": "boolean"}, "required": {"type": "boolean"},
+        "default": {"type": ["boolean","integer","string"]},
+        "references": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,62}\\.[a-z][a-z0-9_]{0,62}$"}
+      }
+    },
+    "operations": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {"type": "object", "additionalProperties": false, "required": ["op","table","columns"],
+           "properties": {"op": {"const": "create_table"}, "table": {"$ref": "#/$defs/name"},
+             "columns": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/column"}},
+             "timestamps": {"type": "boolean"}}},
+          {"type": "object", "additionalProperties": false, "required": ["op","table"],
+           "properties": {"op": {"const": "drop_table"}, "table": {"$ref": "#/$defs/name"}}},
+          {"type": "object", "additionalProperties": false, "required": ["op","table","column"],
+           "properties": {"op": {"const": "drop_column"}, "table": {"$ref": "#/$defs/name"}, "column": {"$ref": "#/$defs/name"}}}
+        ]
+      }
+    }
+  }
+}

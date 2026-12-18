@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "urn:migrater:report:v1",
+  "type": "object", "additionalProperties": false,
+  "required": ["format","command","exit_code","dry_run","steps"],
+  "properties": {
+    "format": {"const": 1}, "command": {"type": "string", "pattern": "^[a-z][a-z:-]*$"},
+    "exit_code": {"type": "integer", "minimum": 0, "maximum": 7},
+    "dry_run": {"type": "boolean"}, "batch": {"type": "integer", "minimum": 1},
+    "duration_ms": {"type": "integer","minimum": 0}, "lock_wait_ms": {"type": "integer","minimum": 0},
+    "steps": {"type": "array", "items": {
+      "type": "object", "additionalProperties": false, "required": ["name","state"],
+      "properties": {
+        "name": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,62}$"},
+        "state": {"enum": ["pending","applied","reverted","changed","missing","interrupted","out_of_order","failed","ambiguous","draft"]},
+        "duration_ms": {"type": "integer","minimum": 0}
+      }
+    }}
+  }
+}

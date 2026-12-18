@@ -1,0 +1,10 @@
+format = 1
+order = ["create_users", "create_forms", "create_posts"]
+batches = [["create_users", "create_forms"], ["create_posts"]]
+reverse = ["create_posts", "create_forms", "create_users"]
+[dependencies]
+create_posts = ["create_users"]
+[columns]
+users = ["id","name","email","password","created_at","updated_at"]
+forms = ["id","name","created_at","updated_at"]
+posts = ["id","user_id"]

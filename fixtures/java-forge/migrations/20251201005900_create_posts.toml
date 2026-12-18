@@ -1,0 +1,11 @@
+format = 1
+version = 20251201005900
+name = "create_posts"
+depends_on = ["create_users"]
+[[up]]
+op = "create_table"
+table = "posts"
+columns = [{name = "id", type = "id"}, {name = "user_id", type = "big_integer", required = true, references = "users.id"}]
+[[down]]
+op = "drop_table"
+table = "posts"

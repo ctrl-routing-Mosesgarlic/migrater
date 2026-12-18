@@ -1,0 +1,7 @@
+format = 1
+# Applied prefixes, indexed by fixture order. Test one new batch per prefix.
+prefixes = [2, 3]
+rollback_steps = [1, 2]
+unmanaged_table = "external_notes"
+bad_second_create = "CREATE TABLE users(id INTEGER PRIMARY KEY)"
+preserved_row = "survives_failed_fresh"

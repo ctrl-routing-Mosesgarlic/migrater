@@ -1,0 +1,11 @@
+format = 1
+version = 20251201005809
+name = "create_forms"
+[[up]]
+op = "create_table"
+table = "forms"
+columns = [{name = "id", type = "id"}, {name = "name", type = "string", required = true}]
+timestamps = true
+[[down]]
+op = "drop_table"
+table = "forms"
