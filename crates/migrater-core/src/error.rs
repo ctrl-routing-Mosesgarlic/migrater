@@ -1,14 +1,24 @@
+use std::path::PathBuf;
+use std::time::Duration;
+
+use migrater_schema::Backend;
+
 use crate::Version;
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 /// Drivers box their native error, so core never names a driver type.
 pub type DriverError = Box<dyn std::error::Error + Send + Sync>;
 
+/// Everything that can go wrong, each with a [`FailureKind`].
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum Error {
     #[error("`{0}` is not a valid version: expected 14 digits, YYYYMMDDHHMMSS")]
     InvalidVersion(u64),
+    #[error(
+        "`{0}` is not a valid name: expected a lowercase letter, then up to 62 lowercase letters, digits or underscores"
+    )]
+    InvalidName(String),
     #[error("version {0} is declared by both `{1}` and `{2}`")]
     DuplicateVersion(Version, String, String),
     #[error("two migrations are named `{0}`")]
@@ -18,12 +28,24 @@ pub enum Error {
         migration: String,
         dependency: String,
     },
+    #[error("`{migration}` depends on `{dependency}`, which is a draft")]
+    DraftDependency {
+        migration: String,
+        dependency: String,
+    },
+    #[error("`{0}` depends on itself")]
+    SelfDependency(String),
     #[error("dependency cycle: {}", .0.join(" -> "))]
     Cycle(Vec<String>),
     #[error("`{0}` was applied and then edited; restore it or add a new migration")]
     Edited(String),
     #[error("`{0}` is recorded as applied but its definition is missing")]
     MissingDefinition(String),
+    #[error(
+        "pending migrations are older than the newest applied one: {}; pass --allow-out-of-order to apply them",
+        .0.join(", ")
+    )]
+    OutOfOrder(Vec<String>),
     #[error("history changed after planning; plan again")]
     StalePlan,
     #[error("draft migrations cannot run: {}; finish them and remove `draft = true`", .0.join(", "))]
@@ -34,10 +56,47 @@ pub enum Error {
     MissingDown(String),
     #[error("`{0}` is declared irreversible but has down operations")]
     DownOnIrreversible(String),
+    #[error(
+        "`{0}` runs native code; add `revision = \"...\"` and bump it whenever that code changes"
+    )]
+    MissingRevision(String),
+    #[error("`{migration}` uses {operation}, which {backend} cannot run")]
+    Unsupported {
+        migration: String,
+        operation: &'static str,
+        backend: Backend,
+    },
+    #[error(
+        "`{migration}` requires a transaction, but {operation} cannot run inside one on {backend}; set `transaction = \"preferred\"` to journal it"
+    )]
+    TransactionRequired {
+        migration: String,
+        operation: &'static str,
+        backend: Backend,
+    },
+    #[error("rollback refused: `{0}` is irreversible ({1})")]
+    Irreversible(String, String),
+    #[error("rollback refused: the down side of `{0}` was edited after it was applied")]
+    DownEdited(String),
+    #[error("rollback refused: `{dependent}` stays applied but depends on `{migration}`")]
+    Dependents {
+        migration: String,
+        dependent: String,
+    },
+    #[error("asked to roll back {requested} batches, but only {available} are applied")]
+    TooManySteps { requested: u32, available: usize },
     #[error("source file is not UTF-8 text: {0}")]
     Encoding(String),
     #[error("migration file is invalid")]
     File(#[from] toml::de::Error),
+    #[error("{}", path.display())]
+    Source {
+        path: PathBuf,
+        #[source]
+        source: Box<Error>,
+    },
+    #[error("{0}")]
+    Discovery(String),
     #[error(transparent)]
     Schema(#[from] migrater_schema::SchemaError),
     #[error("`{migration}` failed at operation {operation}")]
@@ -47,34 +106,124 @@ pub enum Error {
         #[source]
         source: DriverError,
     },
+    #[error(
+        "`{migration}` failed at statement {step}; earlier statements stay applied and are journaled"
+    )]
+    StepFailed {
+        migration: String,
+        step: u32,
+        #[source]
+        source: DriverError,
+    },
+    #[error(
+        "`{migration}` stopped inside statement {step}; its outcome is unknown. Run `cargo db recover`"
+    )]
+    Ambiguous {
+        migration: String,
+        step: u32,
+        #[source]
+        source: DriverError,
+    },
+    #[error("an earlier run stopped part-way through {}; run `cargo db recover` before anything else", .0.join(", "))]
+    RecoveryRequired(Vec<String>),
+    #[error("applied {} before the failure", .completed.join(", "))]
+    Partial {
+        completed: Vec<String>,
+        #[source]
+        source: Box<Error>,
+    },
+    #[error("another run holds the migration lock; gave up after {}", humanize(*waited))]
+    LockTimeout { waited: Duration },
+    #[error("the run was cancelled before it changed anything")]
+    Cancelled,
+    #[error("{0}")]
+    Refused(String),
+    #[error("{0}")]
+    Configuration(String),
+    #[error("{0}")]
+    Recover(String),
+    #[error("{0}")]
+    Baseline(String),
+    #[error("migrate:fresh refused: these objects are not managed by migrater: {}", .0.join(", "))]
+    Unmanaged(Vec<String>),
+    #[error("{0}")]
+    Seed(String),
     #[error("database error")]
     Driver(#[source] DriverError),
 }
 
+fn humanize(duration: Duration) -> String {
+    if duration.as_secs() > 0 {
+        format!("{}s", duration.as_secs())
+    } else {
+        format!("{}ms", duration.as_millis())
+    }
+}
+
 /// How a failure may be handled. The CLI maps each kind to one exit code;
-/// nothing else decides whether a retry is safe.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// nothing else decides whether a retry is safe (D20).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum FailureKind {
-    /// The request or the migrations are invalid. Nothing was written.
+    /// The request, the migrations or history drift is invalid. Nothing was written.
     Validation,
     /// Another runner holds the lock or changed history first. Nothing was written.
     Contention,
     /// A transactional step failed and was rolled back.
     TransactionAborted,
-    /// A read-only command could not read without side effects. Nothing was read or written.
-    ReadRefused,
+    /// A journaled step failed cleanly; `outcome = failed` was recorded.
+    StepFailed,
     /// The database reported an error outside a step.
     Database,
+    /// The connection or process stopped inside a journaled step.
+    AmbiguousOutcome,
+    /// An interrupted step from an earlier run must be resolved first.
+    RecoveryRequired,
+    /// A destructive-command guard said no.
+    Refused,
+    /// Missing, ambiguous or invalid configuration.
+    Configuration,
+    /// A read-only command could not read without side effects. Nothing was read or written.
+    ReadRefused,
+}
+
+impl FailureKind {
+    /// Every kind, for exhaustive tests.
+    pub const ALL: [Self; 10] = [
+        Self::Validation,
+        Self::Contention,
+        Self::TransactionAborted,
+        Self::StepFailed,
+        Self::Database,
+        Self::AmbiguousOutcome,
+        Self::RecoveryRequired,
+        Self::Refused,
+        Self::Configuration,
+        Self::ReadRefused,
+    ];
+
+    /// Whether the same command may simply be run again: only when nothing
+    /// was written.
+    pub const fn retry_is_safe(self) -> bool {
+        matches!(self, Self::Contention | Self::ReadRefused)
+    }
 }
 
 impl Error {
     pub fn kind(&self) -> FailureKind {
         match self {
             Self::Driver(source) if source.is::<ReadRefused>() => FailureKind::ReadRefused,
+            Self::Driver(source) if source.is::<ConfigurationError>() => FailureKind::Configuration,
+            Self::Driver(source) if source.is::<LockBusy>() => FailureKind::Contention,
             Self::Driver(_) => FailureKind::Database,
-            Self::StalePlan => FailureKind::Contention,
-            Self::Operation { .. } => FailureKind::TransactionAborted,
+            Self::StalePlan | Self::LockTimeout { .. } => FailureKind::Contention,
+            Self::Operation { .. } | Self::Cancelled => FailureKind::TransactionAborted,
+            Self::StepFailed { .. } => FailureKind::StepFailed,
+            Self::Ambiguous { .. } => FailureKind::AmbiguousOutcome,
+            Self::RecoveryRequired(_) => FailureKind::RecoveryRequired,
+            Self::Refused(_) => FailureKind::Refused,
+            Self::Configuration(_) => FailureKind::Configuration,
+            Self::Partial { source, .. } | Self::Source { source, .. } => source.kind(),
             _ => FailureKind::Validation,
         }
     }
@@ -84,3 +233,20 @@ impl Error {
 #[derive(Debug, thiserror::Error)]
 #[error("read refused: {0}")]
 pub struct ReadRefused(pub String);
+
+/// Returned by a driver whose connection settings are unusable, such as an
+/// unset `url_env` variable or a backend compiled out.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct ConfigurationError(pub String);
+
+/// Returned by a driver whose lock or lease stayed taken for the whole wait.
+#[derive(Debug, thiserror::Error)]
+#[error("lock not acquired within {0:?}")]
+pub struct LockBusy(pub Duration);
+
+/// Returned by a driver when the connection dropped mid-statement, so the
+/// statement's outcome is unknown.
+#[derive(Debug, thiserror::Error)]
+#[error("connection lost: {0}")]
+pub struct ConnectionLost(pub String);

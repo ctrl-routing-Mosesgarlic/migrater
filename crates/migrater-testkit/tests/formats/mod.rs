@@ -51,7 +51,9 @@ fn parse<'a>(name: &str, args: &'a [&'a str]) -> std::result::Result<Invocation,
 }
 #[test]
 fn cargo_aliases_keep_preview_and_separate_output_from_authoring() -> Result {
-    for name in ["db"] {
+    // Cargo inserts exactly one word, `db`; there is no second command name.
+    {
+        let name = "db";
         assert!(matches!(
             parse(name, &["init"])?.action,
             Action::Init {
@@ -165,7 +167,10 @@ fn drafts_reversible_and_irreversible_are_disjoint() -> Result {
     let mut m = json!({"format":1,"name":"delta","version":20261217000100_i64,"draft":true,"up":[],"down":[]});
     validate("migration-file", &m)?;
     m["draft"] = json!(false);
-    assert!(validate("migration-file", &m).is_err(), "a finished migration needs an up side");
+    assert!(
+        validate("migration-file", &m).is_err(),
+        "a finished migration needs an up side"
+    );
     m.as_object_mut().unwrap().remove("draft");
     m["irreversible"] = json!("reason");
     assert!(validate("migration-file", &m).is_err());

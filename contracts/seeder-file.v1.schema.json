@@ -1,12 +1,17 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "urn:migrater:seeder-file:v1",
-  "type": "object", "required": ["format","name","table","rows"], "additionalProperties": false,
+  "type": "object", "required": ["format","name"], "additionalProperties": false,
   "properties": {
     "format": {"const": 1},
     "name": {"$ref": "#/$defs/name"}, "table": {"$ref": "#/$defs/name"},
     "depends_on": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/name"}},
+    "draft": {"type": "boolean"},
+    "rerun": {"type": "boolean"},
     "rows": {"type": "array", "items": {"type": "object", "minProperties": 1,
       "propertyNames": {"$ref": "#/$defs/name"}, "additionalProperties": {"type": ["string","number","boolean"]}}}
   },
+  "if": {"properties": {"draft": {"const": true}}, "required": ["draft"]},
+  "then": {"required": ["rows"]},
+  "else": {"required": ["table", "rows"], "properties": {"rows": {"minItems": 1}}},
   "$defs": {"name": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,62}$"}}
 }

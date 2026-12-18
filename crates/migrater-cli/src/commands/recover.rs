@@ -1,0 +1,77 @@
+//! `recover`: resolve interrupted journaled steps (§8).
+use migrater::{MigrationState, RecoverAction, Result};
+
+use super::Context;
+use crate::args::RecoverArgs;
+use crate::exit;
+use crate::output::{Line, Outcome};
+
+pub async fn run(context: &Context<'_>, args: &RecoverArgs, confirm: bool) -> Result<Outcome> {
+    let database = context.database(confirm, false).await?;
+    let registry = database.registry()?;
+    let action = match (args.resume, args.mark_applied, args.mark_rolled_back) {
+        (true, _, _) => Some(RecoverAction::Resume),
+        (_, true, _) => Some(RecoverAction::MarkApplied),
+        (_, _, true) => Some(RecoverAction::MarkRolledBack),
+        _ => None,
+    };
+    let printer = &context.printer;
+    let Some(action) = action else {
+        let open: Vec<_> = database
+            .status(&registry)
+            .await?
+            .into_iter()
+            .filter(|row| {
+                matches!(
+                    row.state,
+                    MigrationState::Interrupted
+                        | MigrationState::Failed
+                        | MigrationState::Ambiguous
+                )
+            })
+            .collect();
+        if open.is_empty() {
+            printer.say("Nothing to recover.");
+            return Ok(Outcome::default());
+        }
+        for row in &open {
+            printer.say(&format!(
+                "{} {} is {}",
+                row.version,
+                row.name,
+                row.state.as_str()
+            ));
+        }
+        printer.say("Inspect the database with `cargo db schema:inspect`, then run one of:");
+        printer.say("  cargo db recover --resume                    run the remaining statements");
+        printer
+            .say("  cargo db recover --mark-applied --confirm    record the migration as finished");
+        printer.say("  cargo db recover --mark-rolled-back --confirm  record it as not started");
+        return Ok(Outcome {
+            code: exit::RECOVERY_REQUIRED,
+            steps: open
+                .iter()
+                .map(|row| Line {
+                    name: row.name.clone(),
+                    state: row.state.as_str(),
+                    duration_ms: None,
+                })
+                .collect(),
+            ..Outcome::default()
+        });
+    };
+    if action != RecoverAction::Resume {
+        crate::guard::announce(printer, &database, "recover", None, &[]);
+    }
+    let resolved = database.recover(&registry, action).await?;
+    if resolved.is_empty() {
+        printer.say("Nothing to recover.");
+    }
+    for line in &resolved {
+        printer.say(&format!("Resolved {line}"));
+    }
+    Ok(Outcome {
+        notes: resolved,
+        ..Outcome::default()
+    })
+}

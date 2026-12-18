@@ -1,72 +1,153 @@
-//! Argument parsing for the one command, `cargo db`.
+//! `cargo db`: the one command (C1). It parses arguments, resolves the
+//! project through core's pipeline and calls the facade; it holds no
+//! database logic (C5). Exit codes come from `contracts/exit-codes.toml`.
+mod args;
+mod commands;
+pub mod exit;
+mod generate;
+mod guard;
+mod output;
+mod overrides;
+
 use std::ffi::OsString;
+use std::process::ExitCode;
+use std::sync::Arc;
 
-use clap::{Args, Parser, Subcommand};
+pub use args::{Cli, Command, parse};
+use commands::Context;
+use output::{Outcome, Printer};
 
-#[derive(Debug, Parser, PartialEq, Eq)]
-#[command(
-    name = "cargo-db",
-    bin_name = "cargo db",
-    version,
-    about = "Database migrations for any project"
-)]
-pub struct Cli {
-    #[command(subcommand)]
-    pub command: Command,
-}
-
-#[derive(Debug, Subcommand, PartialEq, Eq)]
-pub enum Command {
-    /// Apply pending migrations as one batch.
-    Migrate(Preview),
-    /// Undo the latest batches.
-    #[command(name = "migrate:rollback")]
-    Rollback {
-        #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..))]
-        steps: u32,
-        #[arg(long)]
-        confirm: bool,
-        #[command(flatten)]
-        preview: Preview,
-    },
-}
-
-#[derive(Debug, Args, PartialEq, Eq)]
-pub struct Preview {
-    /// Show the plan without writing anything.
-    #[arg(long)]
-    pub dry_run: bool,
-}
-
-/// The word Cargo inserts: it runs `cargo db migrate` as `cargo-db db migrate`.
-const SUBCOMMAND: &str = "db";
-
-/// Only the one injected word is removed, so a direct `cargo-db migrate`
-/// works too.
-pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Cli, clap::Error> {
-    let mut args: Vec<OsString> = args.into_iter().collect();
-    if args.get(1).is_some_and(|arg| arg == SUBCOMMAND) {
-        args.remove(1);
+/// Runs `cargo db` with these arguments and returns the process exit code.
+pub fn run(args: impl IntoIterator<Item = OsString>) -> ExitCode {
+    let cli = match parse(args) {
+        Ok(cli) => cli,
+        Err(error) => {
+            let _ = error.print();
+            return ExitCode::from(u8::try_from(error.exit_code()).unwrap_or(exit::USAGE));
+        }
+    };
+    let printer = Printer::new(cli.global.output == args::Output::Json, cli.global.no_color);
+    if cli.global.verbose {
+        let _ = tracing_subscriber::fmt()
+            .with_writer(std::io::stderr)
+            .with_max_level(tracing::Level::DEBUG)
+            .with_target(false)
+            .try_init();
     }
-    Cli::try_parse_from(args)
+    let runtime = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            printer.warn(&format!("error: cannot start the async runtime: {error}"));
+            return ExitCode::from(exit::EXECUTION_FAILED);
+        }
+    };
+    let context = Context {
+        global: &cli.global,
+        printer,
+        cancel: migrater::CancelToken::default(),
+        observer: cli
+            .global
+            .verbose
+            .then(|| Arc::new(migrater::TracingObserver) as Arc<dyn migrater::MigrationObserver>),
+    };
+    let cancel = context.cancel.clone();
+    let result = runtime.block_on(async {
+        tokio::spawn(async move {
+            if tokio::signal::ctrl_c().await.is_ok() {
+                cancel.cancel();
+            }
+        });
+        dispatch(&context, &cli.command).await
+    });
+    let outcome = match result {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            report_error(&printer, &error);
+            Outcome {
+                code: exit::code(error.kind()),
+                dry_run: cli.command.dry_run(),
+                ..Outcome::default()
+            }
+        }
+    };
+    if printer.json {
+        printer.document(&output::json::document(cli.command.name(), &outcome));
+    }
+    ExitCode::from(outcome.code)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn command(args: &[&str]) -> Command {
-        parse(args.iter().map(OsString::from)).unwrap().command
+async fn dispatch(context: &Context<'_>, command: &Command) -> migrater::Result<Outcome> {
+    match command {
+        Command::Init { backend, format } => commands::init::run(context, *backend, *format),
+        Command::MakeMigration { name, format } => {
+            commands::make::migration(context, name, *format)
+        }
+        Command::MakeSeeder { name, format } => commands::make::seeder(context, name, *format),
+        Command::Validate { offline } => commands::validate::run(context, *offline).await,
+        Command::Status => commands::status::run(context).await,
+        Command::Migrate {
+            preview,
+            seed,
+            allow_out_of_order,
+        } => commands::migrate::run(context, preview.dry_run, *seed, *allow_out_of_order).await,
+        Command::Rollback {
+            steps,
+            preview,
+            confirm,
+        } => commands::rollback::rollback(context, *steps, preview.dry_run, confirm.confirm).await,
+        Command::Refresh {
+            seed,
+            preview,
+            confirm,
+        } => commands::rollback::refresh(context, *seed, preview.dry_run, confirm.confirm).await,
+        Command::Fresh {
+            seed,
+            preview,
+            confirm,
+        } => commands::fresh::run(context, *seed, preview.dry_run, confirm.confirm).await,
+        Command::Recover { action, confirm } => {
+            commands::recover::run(context, action, confirm.confirm).await
+        }
+        Command::Baseline { version, confirm } => {
+            commands::baseline::run(context, *version, confirm.confirm).await
+        }
+        Command::Inspect => commands::inspect::run(context).await,
+        Command::Debug => commands::debug::run(context).await,
+        Command::Seed {
+            name,
+            rerun,
+            preview,
+        } => commands::seed::run(context, name.clone(), *rerun, preview.dry_run).await,
     }
+}
 
-    #[test]
-    fn the_injected_word_is_removed_once() {
-        let migrate = Command::Migrate(Preview { dry_run: false });
-        assert_eq!(command(&["cargo-db", "db", "migrate"]), migrate);
-        assert_eq!(command(&["cargo-db", "migrate"]), migrate);
-        assert!(parse(["cargo-db", "db", "db", "migrate"].map(OsString::from)).is_err());
-        assert!(
-            parse(["cargo-db", "migrate:rollback", "--steps", "0"].map(OsString::from)).is_err()
-        );
+/// `error: ...` on stderr, with the cause chain and what to do next.
+fn report_error(printer: &Printer, error: &migrater::Error) {
+    printer.warn(&format!("error: {error}"));
+    let mut source = std::error::Error::source(error);
+    while let Some(cause) = source {
+        printer.warn(&format!("  caused by: {cause}"));
+        source = cause.source();
+    }
+    let hint = match error.kind() {
+        migrater::FailureKind::Contention => {
+            Some("another run is migrating this database; wait for it, then run the command again")
+        }
+        migrater::FailureKind::RecoveryRequired | migrater::FailureKind::AmbiguousOutcome => {
+            Some("run `cargo db recover` to see the interrupted step and how to resolve it")
+        }
+        migrater::FailureKind::ReadRefused => {
+            Some("nothing was read or written; try again when the database is idle")
+        }
+        migrater::FailureKind::Configuration => {
+            Some("check migrater.toml, --config and --connection")
+        }
+        _ => None,
+    };
+    if let Some(hint) = hint {
+        printer.warn(&format!("hint: {hint}"));
     }
 }

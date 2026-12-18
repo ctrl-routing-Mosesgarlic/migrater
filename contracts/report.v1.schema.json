@@ -7,6 +7,23 @@
     "exit_code": {"type": "integer", "minimum": 0, "maximum": 8},
     "dry_run": {"type": "boolean"}, "batch": {"type": "integer", "minimum": 1},
     "duration_ms": {"type": "integer","minimum": 0}, "lock_wait_ms": {"type": "integer","minimum": 0},
+    "notes": {"type": "array", "items": {"type": "string"}},
+    "objects": {"type": "array", "items": {
+      "type": "object", "additionalProperties": false, "required": ["kind","name"],
+      "properties": {
+        "kind": {"enum": ["table","index","view","trigger","function","sequence","type","collection"]},
+        "name": {"type": "string"},
+        "columns": {"type": "array", "items": {"type": "object", "additionalProperties": false,
+          "required": ["name","type","nullable","primary"],
+          "properties": {"name": {"type": "string"}, "type": {"type": "string"}, "nullable": {"type": "boolean"},
+            "primary": {"type": "boolean"}, "default": {"type": ["string","null"]}}}},
+        "indexes": {"type": "array", "items": {"type": "object", "additionalProperties": false,
+          "required": ["name","columns","unique","valid"],
+          "properties": {"name": {"type": "string"}, "columns": {"type": "array", "items": {"type": "string"}},
+            "unique": {"type": "boolean"}, "valid": {"type": "boolean"}}}},
+        "constraints": {"type": "array", "items": {"type": "string"}}
+      }
+    }},
     "steps": {"type": "array", "items": {
       "type": "object", "additionalProperties": false, "required": ["name","state"],
       "properties": {

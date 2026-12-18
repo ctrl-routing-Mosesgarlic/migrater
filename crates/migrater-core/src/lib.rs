@@ -1,18 +1,57 @@
-//! Migration lifecycle: contracts, planning, history and execution.
-mod checksum;
-mod driver;
+//! Migration lifecycle for Migrater: identity, sources, configuration,
+//! planning, history, the journal and the typestate engine. Core never names
+//! a concrete driver, `sqlx`, `mongodb` or `clap` (R3).
+pub mod config;
+mod context;
+pub mod driver;
 mod engine;
 mod error;
-mod files;
+mod guard;
+mod history;
+mod id;
+mod inventory;
+mod journal;
+mod lock;
 mod migration;
-mod plan;
-mod version;
+mod observe;
+pub mod plan;
+mod registry;
+mod report;
+mod secret;
+pub mod seed;
+mod source;
 
-pub use checksum::Checksum;
-pub use driver::{AppliedRow, Driver, DynDriver, DynSession, Session, Snapshot, Tx};
-pub use engine::{Migrator, Planned, Report, Unvalidated, Validated};
-pub use error::{DriverError, Error, FailureKind, ReadRefused, Result};
-pub use files::{decode_source, parse_toml};
-pub use migration::{Change, FileMigration, Migration, MigrationMeta, Registry, TransactionMode};
-pub use plan::{Plan, Step};
-pub use version::Version;
+pub use config::{CONFIG_FILE, ExecutionPolicy, MigrationFormat, Overrides, ResolvedConfig};
+pub use context::{CancelToken, RunContext, RunMetadata};
+pub use driver::{
+    Capability, Driver, DynDriver, DynSession, DynTx, HistoryStore, InspectedColumn,
+    InspectedIndex, InspectedObject, JournalStore, SchemaInspector, SchemaSnapshot, Session, Tx,
+};
+pub use engine::{
+    Migrator, Planned, RecoverAction, SeedOptions, SeedReport, Unvalidated, Validated, Validation,
+    baseline, recover, seed as run_seeders, seed_preview, status, validate,
+};
+pub use error::{
+    ConfigurationError, ConnectionLost, DriverError, Error, FailureKind, LockBusy, ReadRefused,
+    Result,
+};
+pub use guard::Environment;
+pub use history::{AppliedRow, HistoryChange, NewRow, OpenStep, Snapshot, StepResult};
+pub use id::{Batch, Checksum, Name, RunId, Version, civil_from_unix};
+pub use inventory::{InventoryChange, ManagedObject};
+pub use journal::{Direction, JournalEntry, Phase};
+pub use lock::{LockOutcome, LockPolicy};
+pub use migration::{
+    BoxFuture, Change, CustomContext, FileMigration, Migration, MigrationMeta, Reversibility,
+    TransactionMode,
+};
+pub use observe::{Event, MigrationObserver, NoopObserver, TracingObserver};
+pub use plan::{MigrationState, Plan, StatusRow, Step};
+pub use registry::Registry;
+pub use report::{ExecutionReport, Report, StepReport, StepState};
+pub use secret::{RedactedTarget, Secret};
+pub use seed::{SeedRecord, SeedRow, SeedValue, Seeder};
+pub use source::{
+    DirectorySource, Source, decode_source, discover_seeders, file_stem, parse_seeder,
+    parse_sql_pair, parse_toml, parse_toml_named,
+};

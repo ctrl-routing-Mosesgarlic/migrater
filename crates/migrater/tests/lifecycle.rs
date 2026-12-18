@@ -87,7 +87,7 @@ async fn tables(path: &std::path::Path) -> Vec<String> {
         .connect()
         .await
         .unwrap();
-    sqlx::query("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
+    sqlx::query("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' AND substr(name, 1, 10) <> '_migrater_' ORDER BY name")
         .fetch_all(&mut conn).await.unwrap().iter().map(|r| r.get(0)).collect()
 }
 
@@ -154,7 +154,7 @@ async fn applies_in_dependency_order_and_is_idempotent() {
     .await
     .unwrap();
     assert_eq!((second.batch, second.applied.len()), (None, 0));
-    assert_eq!(tables(&path).await, ["_migrater_history", "posts", "users"]);
+    assert_eq!(tables(&path).await, ["posts", "users"]);
 }
 
 #[tokio::test]
@@ -229,6 +229,8 @@ impl Migration for Node {
             transaction: TransactionMode::Preferred,
             draft: false,
             irreversible: None,
+            revision: None,
+            backends: Vec::new(),
         })
     }
 }
@@ -289,7 +291,7 @@ async fn edits_to_applied_migrations_are_refused() {
         .await
         .unwrap();
     let mut edited = migrater::parse_toml(USERS_TOML).unwrap();
-    edited.down = vec![Operation::RawSql("DROP TABLE IF EXISTS users".into())];
+    edited.down = vec![Operation::raw_sql("DROP TABLE IF EXISTS users")];
     assert!(matches!(
         run(Sqlite::file(&path), register_migrations![edited]).await,
         Err(Error::Edited(_))

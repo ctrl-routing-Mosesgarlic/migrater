@@ -1,9 +1,11 @@
 [package]
 name = "migrater-core"
+description = "Planning, history, journal and the typestate engine behind Migrater"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [lints]
 workspace = true
@@ -14,3 +16,5 @@ serde.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
 toml.workspace = true
+tracing.workspace = true
+zeroize.workspace = true

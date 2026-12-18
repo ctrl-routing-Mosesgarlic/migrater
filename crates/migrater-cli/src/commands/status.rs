@@ -1,0 +1,23 @@
+//! `migrate:status`: every migration's state, all drift at once. Writes nothing.
+use migrater::Result;
+
+use super::Context;
+use crate::output::{Line, Outcome, human};
+
+pub async fn run(context: &Context<'_>) -> Result<Outcome> {
+    let database = context.database(false, false).await?;
+    let registry = database.registry()?;
+    let rows = database.status(&registry).await?;
+    human::status(&context.printer, &rows);
+    Ok(Outcome {
+        steps: rows
+            .iter()
+            .map(|row| Line {
+                name: row.name.clone(),
+                state: row.state.as_str(),
+                duration_ms: None,
+            })
+            .collect(),
+        ..Outcome::default()
+    })
+}

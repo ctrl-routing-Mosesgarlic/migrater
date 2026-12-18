@@ -1,9 +1,11 @@
 [package]
 name = "migrater"
+description = "Safe schema migrations for SQLite, PostgreSQL, MySQL and MongoDB"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [lints]
 workspace = true
@@ -11,6 +13,8 @@ workspace = true
 [features]
 default = ["sqlite", "macros"]
 sqlite = ["dep:migrater-sql", "migrater-sql/sqlite"]
+postgres = ["dep:migrater-sql", "migrater-sql/postgres"]
+mysql = ["dep:migrater-sql", "migrater-sql/mysql"]
 macros = ["dep:migrater-macros"]
 
 [dependencies]

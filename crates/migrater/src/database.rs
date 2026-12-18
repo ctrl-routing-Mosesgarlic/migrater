@@ -1,0 +1,147 @@
+//! `Database`: the one path the CLI and an embedded application share (C5).
+use std::sync::Arc;
+
+use migrater_core::seed::SeedRegistry;
+use migrater_core::{
+    DirectorySource, DynDriver, Error, Migrator, RecoverAction, Registry, ResolvedConfig, Result,
+    RunContext, SchemaSnapshot, SeedOptions, SeedReport, Source, StatusRow, Unvalidated, Version,
+    discover_seeders,
+};
+
+use crate::backend;
+
+/// A resolved project and its target. Opening it connects to nothing: each
+/// operation opens what it needs and closes it before returning.
+#[derive(Debug, Clone)]
+pub struct Database {
+    config: Arc<ResolvedConfig>,
+    context: RunContext,
+}
+
+impl Database {
+    /// Checks the backend is compiled in, and builds the run context.
+    pub async fn connect(config: ResolvedConfig) -> Result<Self> {
+        backend::driver(&config)?;
+        let config = Arc::new(config);
+        Ok(Self {
+            context: RunContext::new(Arc::clone(&config)),
+            config,
+        })
+    }
+
+    pub fn config(&self) -> &ResolvedConfig {
+        &self.config
+    }
+
+    pub fn context(&self) -> &RunContext {
+        &self.context
+    }
+
+    /// Replaces the run context, for an observer, `--confirm` or a cancel
+    /// token.
+    #[must_use]
+    pub fn with_context(mut self, change: impl FnOnce(RunContext) -> RunContext) -> Self {
+        self.context = change(self.context);
+        self
+    }
+
+    /// A fresh driver for the configured target.
+    pub fn driver(&self) -> Result<Box<dyn DynDriver>> {
+        backend::driver(&self.config)
+    }
+
+    /// The migrations directory of the project.
+    pub fn registry(&self) -> Result<Registry> {
+        DirectorySource::new(&self.config.migrations).load()
+    }
+
+    /// The seeders directory of the project.
+    pub fn seeders(&self) -> Result<SeedRegistry> {
+        discover_seeders(&self.config.seeders)
+    }
+
+    /// The actual schema, read without side effects (D1).
+    pub async fn inspector(&self) -> Result<Inspector> {
+        let schema = self.driver()?.read_schema().await.map_err(Error::Driver)?;
+        Ok(Inspector { schema })
+    }
+
+    /// A migrator over `registry`, planned against history read now.
+    pub async fn migrator(&self, registry: Registry) -> Result<Migrator<Unvalidated>> {
+        let driver = self.driver()?;
+        let snapshot = driver.read_snapshot().await.map_err(Error::Driver)?;
+        Ok(Migrator::boxed(registry, driver, snapshot).with_context(self.context.clone()))
+    }
+
+    /// Every migration with its state; all drift at once. Writes nothing.
+    pub async fn status(&self, registry: &Registry) -> Result<Vec<StatusRow>> {
+        migrater_core::status(registry, self.driver()?.as_ref()).await
+    }
+
+    /// Resolves steps an earlier run left unfinished.
+    pub async fn recover(&self, registry: &Registry, action: RecoverAction) -> Result<Vec<String>> {
+        let resolved =
+            migrater_core::recover(registry, self.driver()?.as_ref(), &self.context, action)
+                .await?;
+        Ok(resolved
+            .into_iter()
+            .map(|r| {
+                format!(
+                    "{} ({} statement {}): {}",
+                    r.name,
+                    r.direction.as_str(),
+                    r.step,
+                    r.note
+                )
+            })
+            .collect())
+    }
+
+    /// Adopts an existing database up to `version`.
+    pub async fn baseline(&self, registry: &Registry, version: Version) -> Result<Vec<String>> {
+        migrater_core::baseline(registry, self.driver()?.as_ref(), &self.context, version).await
+    }
+
+    /// Runs seeders. Refuses while migrations are pending.
+    pub async fn seed(
+        &self,
+        registry: &Registry,
+        seeds: &SeedRegistry,
+        options: &SeedOptions,
+    ) -> Result<SeedReport> {
+        let pending: Vec<String> = self
+            .status(registry)
+            .await?
+            .into_iter()
+            .filter(|row| row.state != migrater_core::MigrationState::Applied)
+            .map(|row| row.name)
+            .collect();
+        if !pending.is_empty() {
+            return Err(Error::Seed(format!(
+                "migrations are not all applied ({}); run `cargo db migrate` first",
+                pending.join(", ")
+            )));
+        }
+        migrater_core::run_seeders(seeds, self.driver()?.as_ref(), &self.context, options).await
+    }
+}
+
+/// The schema as read once, without side effects.
+#[derive(Debug, Clone)]
+pub struct Inspector {
+    schema: SchemaSnapshot,
+}
+
+impl Inspector {
+    pub async fn table_exists(&self, name: &str) -> Result<bool> {
+        Ok(self
+            .schema
+            .objects
+            .iter()
+            .any(|object| object.kind == migrater_schema::ObjectKind::Table && object.name == name))
+    }
+
+    pub fn schema(&self) -> &SchemaSnapshot {
+        &self.schema
+    }
+}

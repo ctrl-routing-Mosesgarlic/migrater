@@ -1,45 +1,40 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 
-use migrater_schema::Operation;
+use migrater_schema::Backend;
 
-use crate::migration::Compiled;
-use crate::{Checksum, Error, Result, Snapshot, TransactionMode, Version};
+use crate::registry::Compiled;
+use crate::{Error, Result, Version};
 
-#[derive(Debug, Clone)]
-pub struct Step {
-    pub version: Version,
-    pub name: String,
-    pub checksum: Checksum,
-    pub transaction: TransactionMode,
-    pub operations: Vec<Operation>,
-}
-
-#[derive(Debug, Clone)]
-pub struct Plan {
-    pub batch: i64,
-    pub steps: Vec<Step>,
+/// Keeps the migrations written for `backend`. Dependencies on migrations
+/// written only for other backends are dropped with them, since those never
+/// exist on this target.
+pub(crate) fn select(migrations: Vec<Compiled>, backend: Option<Backend>) -> Vec<Compiled> {
+    let Some(backend) = backend else {
+        return migrations;
+    };
+    let (kept, dropped): (Vec<_>, Vec<_>) = migrations
+        .into_iter()
+        .partition(|migration| migration.targets(backend));
+    let gone: BTreeSet<String> = dropped
+        .iter()
+        .flat_map(|m| [m.meta.name.clone(), m.meta.version.get().to_string()])
+        .collect();
+    kept.into_iter()
+        .map(|mut migration| {
+            migration
+                .meta
+                .depends_on
+                .retain(|dependency| !gone.contains(dependency));
+            migration
+        })
+        .collect()
 }
 
 /// Kahn's algorithm. The heap makes ties deterministic: higher priority
 /// first, then lower version, whatever order the files were discovered in.
 pub(crate) fn order(migrations: Vec<Compiled>) -> Result<Vec<Compiled>> {
-    let mut names = BTreeSet::new();
-    let mut by_version: BTreeMap<Version, &str> = BTreeMap::new();
-    for migration in &migrations {
-        let meta = &migration.meta;
-        if !names.insert(meta.name.as_str()) {
-            return Err(Error::DuplicateName(meta.name.clone()));
-        }
-        if let Some(other) = by_version.insert(meta.version, &meta.name) {
-            return Err(Error::DuplicateVersion(
-                meta.version,
-                other.to_owned(),
-                meta.name.clone(),
-            ));
-        }
-    }
-
+    identities(&migrations)?;
     check_shape(&migrations)?;
 
     let mut waiting_on = vec![0_usize; migrations.len()];
@@ -50,6 +45,9 @@ pub(crate) fn order(migrations: Vec<Compiled>) -> Result<Vec<Compiled>> {
                 migration: migration.meta.name.clone(),
                 dependency: dependency.clone(),
             })?;
+            if source == index {
+                return Err(Error::SelfDependency(migration.meta.name.clone()));
+            }
             waiting_on[index] += 1;
             dependents[source].push(index);
         }
@@ -85,6 +83,26 @@ pub(crate) fn order(migrations: Vec<Compiled>) -> Result<Vec<Compiled>> {
         .collect())
 }
 
+/// Duplicate names and versions, across every source.
+pub(crate) fn identities(migrations: &[Compiled]) -> Result<()> {
+    let mut names = BTreeSet::new();
+    let mut by_version: BTreeMap<Version, &str> = BTreeMap::new();
+    for migration in migrations {
+        let meta = &migration.meta;
+        if !names.insert(meta.name.as_str()) {
+            return Err(Error::DuplicateName(meta.name.clone()));
+        }
+        if let Some(other) = by_version.insert(meta.version, &meta.name) {
+            return Err(Error::DuplicateVersion(
+                meta.version,
+                other.to_owned(),
+                meta.name.clone(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// A draft never runs. A finished migration has an up side, and a down side
 /// unless it says why it has none.
 fn check_shape(migrations: &[Compiled]) -> Result<()> {
@@ -96,23 +114,26 @@ fn check_shape(migrations: &[Compiled]) -> Result<()> {
     if !drafts.is_empty() {
         return Err(Error::Draft(drafts));
     }
-    for migration in migrations {
-        let name = || migration.meta.name.clone();
-        if migration.up.is_empty() {
-            return Err(Error::EmptyUp(name()));
-        }
-        match (&migration.meta.irreversible, migration.down.is_empty()) {
-            (None, true) => return Err(Error::MissingDown(name())),
-            (Some(_), false) => return Err(Error::DownOnIrreversible(name())),
-            _ => {}
-        }
+    migrations.iter().try_for_each(finished)
+}
+
+/// The rules for a migration that is not a draft.
+pub(crate) fn finished(migration: &Compiled) -> Result<()> {
+    let name = || migration.meta.name.clone();
+    if migration.up.is_empty() {
+        return Err(Error::EmptyUp(name()));
     }
-    Ok(())
+    match (&migration.meta.irreversible, migration.down.is_empty()) {
+        (None, true) => Err(Error::MissingDown(name())),
+        (Some(reason), _) if reason.trim().is_empty() => Err(Error::MissingDown(name())),
+        (Some(_), false) => Err(Error::DownOnIrreversible(name())),
+        _ => Ok(()),
+    }
 }
 
 /// A reference is a name or a 14 digit version. Names start with a letter,
 /// so the two never overlap.
-fn find(migrations: &[Compiled], reference: &str) -> Option<usize> {
+pub(crate) fn find(migrations: &[Compiled], reference: &str) -> Option<usize> {
     let version = reference.parse().ok();
     migrations.iter().position(|migration| {
         migration.meta.name == reference || Some(migration.meta.version.get()) == version
@@ -140,40 +161,4 @@ fn cycle_path(migrations: &[Compiled], waiting_on: &[usize]) -> Vec<String> {
     path.into_iter()
         .map(|index| migrations[index].meta.name.clone())
         .collect()
-}
-
-/// Compares the ordered registry with history and keeps what is pending.
-pub(crate) fn pending(ordered: &[Compiled], snapshot: &Snapshot) -> Result<Plan> {
-    let known: BTreeMap<Version, &Compiled> = ordered
-        .iter()
-        .map(|migration| (migration.meta.version, migration))
-        .collect();
-    for row in &snapshot.applied {
-        let migration = known
-            .get(&row.version)
-            .ok_or_else(|| Error::MissingDefinition(row.name.clone()))?;
-        if Checksum::of(migration) != row.checksum {
-            return Err(Error::Edited(row.name.clone()));
-        }
-    }
-    let applied: BTreeSet<Version> = snapshot.applied.iter().map(|row| row.version).collect();
-    let steps = ordered
-        .iter()
-        .filter(|migration| !applied.contains(&migration.meta.version))
-        .map(|migration| Step {
-            version: migration.meta.version,
-            name: migration.meta.name.clone(),
-            checksum: Checksum::of(migration),
-            transaction: migration.meta.transaction,
-            operations: migration.up.clone(),
-        })
-        .collect();
-    let batch = snapshot
-        .applied
-        .iter()
-        .map(|row| row.batch)
-        .max()
-        .unwrap_or(0)
-        + 1;
-    Ok(Plan { batch, steps })
 }

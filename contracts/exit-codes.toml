@@ -1,4 +1,7 @@
 format = 1
+
+# Exit codes of `cargo db`. `crates/migrater-cli/src/exit.rs` is generated
+# from this file by `cargo xtask contracts`; never edit the generated file.
 [codes]
 ok = 0
 execution_failed = 1
@@ -9,3 +12,16 @@ recovery_required = 5
 refused_guard = 6
 configuration = 7
 read_refused = 8
+
+# Each failure kind maps to exactly one code (D20, R10).
+[kinds]
+validation = "refused_plan"
+contention = "contention"
+transaction_aborted = "execution_failed"
+step_failed = "execution_failed"
+database = "execution_failed"
+ambiguous_outcome = "recovery_required"
+recovery_required = "recovery_required"
+refused = "refused_guard"
+configuration = "configuration"
+read_refused = "read_refused"

@@ -242,8 +242,10 @@ use migrater::prelude::*;
 let config = ResolvedConfig::discover()?.resolve(Overrides::default())?; // the CLI passes its arguments here
 let database = Database::connect(config).await?;
 let exists = database.inspector().await?.table_exists("users").await?; // read-only (D1)
-let report = database.migrator(registry).validate()?.plan()?.execute().await?;
+let report = database.migrator(registry).await?.validate()?.plan()?.execute().await?;
 ```
+
+`migrator` is awaited because it reads the history snapshot (a D1 read) that the plan is built from; the snapshot is checked again under the lock (D3).
 
 ---
 
@@ -897,7 +899,7 @@ Each was produced against the reference slice on Rust 1.97:
 | Derive without `impl Change` | E0277 `the trait bound Z: Change is not satisfied` |
 | Helper above derive, attribute in scope | E0659 + `legacy_derive_helpers` |
 | `irreversible = " "` | `say why the migration cannot be reversed`, on the string |
-| A misspelt key such as `revsion` | `unknown key; expected version, name, depends_on, priority, transactional, draft or irreversible` |
+| A misspelt key such as `revsion` | `unknown key; expected version, name, depends_on, priority, transactional, draft, irreversible or revision` |
 
 ### 10.4 Native runner protocol (step 23)
 
@@ -976,6 +978,7 @@ project = "shop"                       # scopes bookkeeping rows
 default_connection = "local"
 migrations = "database/migrations"     # relative to this file
 seeders = "database/seeders"
+migration_format = "toml"              # what make:migration writes: toml or sql
 
 [connections.local]
 backend = "sqlite"
@@ -2673,7 +2676,7 @@ impl Parse for Args {
                 _ => {
                     return Err(Error::new(
                         key.span(),
-                        "unknown key; expected version, name, depends_on, priority, transactional, draft or irreversible",
+                        "unknown key; expected version, name, depends_on, priority, transactional, draft, irreversible or revision",
                     ));
                 }
             }

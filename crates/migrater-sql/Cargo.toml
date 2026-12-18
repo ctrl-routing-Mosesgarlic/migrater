@@ -1,17 +1,28 @@
 [package]
 name = "migrater-sql"
+description = "SQLite, PostgreSQL and MySQL drivers for Migrater"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+include = ["src/**/*.rs", "contracts/**/*", "Cargo.toml", "README.md"]
 
 [lints]
 workspace = true
 
 [features]
 sqlite = ["sqlx/sqlite-bundled"]
+postgres = ["sqlx/postgres", "dep:sha2"]
+mysql = ["sqlx/mysql", "dep:sha2"]
 
 [dependencies]
 migrater-core.workspace = true
 migrater-schema.workspace = true
+sha2 = { workspace = true, optional = true }
 sqlx.workspace = true
+tokio = { workspace = true, features = ["time"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio.workspace = true

@@ -16,6 +16,7 @@ pub struct Args {
     transactional: Option<LitBool>,
     draft: Option<LitBool>,
     irreversible: Option<LitStr>,
+    revision: Option<LitStr>,
 }
 
 impl Parse for Args {
@@ -32,10 +33,11 @@ impl Parse for Args {
                 "transactional" => set(&mut args.transactional, &key, input.parse()?)?,
                 "draft" => set(&mut args.draft, &key, input.parse()?)?,
                 "irreversible" => set(&mut args.irreversible, &key, input.parse()?)?,
+                "revision" => set(&mut args.revision, &key, input.parse()?)?,
                 _ => {
                     return Err(Error::new(
                         key.span(),
-                        "unknown key; expected version, name, depends_on, priority, transactional, draft or irreversible",
+                        "unknown key; expected version, name, depends_on, priority, transactional, draft, irreversible or revision",
                     ));
                 }
             }
@@ -138,6 +140,18 @@ fn expand(args: Args, item: &DeriveInput) -> Result<TokenStream> {
         Some(reason) => quote!(::core::option::Option::Some(::std::string::String::from(#reason))),
         None => quote!(::core::option::Option::None),
     };
+    let revision = match args.revision {
+        Some(revision) if revision.value().trim().is_empty() => {
+            return Err(Error::new(
+                revision.span(),
+                "a revision must not be empty; bump it whenever the native code changes",
+            ));
+        }
+        Some(revision) => {
+            quote!(::core::option::Option::Some(::std::string::String::from(#revision)))
+        }
+        None => quote!(::core::option::Option::None),
+    };
     let (impl_generics, type_generics, where_clause) = item.generics.split_for_impl();
     Ok(quote! {
         impl #impl_generics #root::Migration for #ident #type_generics #where_clause {
@@ -150,6 +164,8 @@ fn expand(args: Args, item: &DeriveInput) -> Result<TokenStream> {
                     transaction: #root::TransactionMode::#mode,
                     draft: #draft,
                     irreversible: #irreversible,
+                    revision: #revision,
+                    backends: ::std::vec::Vec::new(),
                 })
             }
         }

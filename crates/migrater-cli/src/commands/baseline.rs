@@ -1,0 +1,36 @@
+//! `baseline`: adopt an existing database after a verified comparison.
+use migrater::{Result, Version};
+
+use super::Context;
+use crate::output::{Line, Outcome};
+
+pub async fn run(context: &Context<'_>, version: u64, confirm: bool) -> Result<Outcome> {
+    let version = Version::new(version)?;
+    let database = context.database(confirm, false).await?;
+    let registry = database.registry()?;
+    crate::guard::announce(
+        &context.printer,
+        &database,
+        "baseline",
+        None,
+        &[format!("history up to {version}")],
+    );
+    let names = database.baseline(&registry, version).await?;
+    context.printer.say(&format!(
+        "Recorded {} migration(s) as applied in batch 1: {}",
+        names.len(),
+        names.join(", ")
+    ));
+    Ok(Outcome {
+        batch: Some(1),
+        steps: names
+            .into_iter()
+            .map(|name| Line {
+                name,
+                state: "applied",
+                duration_ms: None,
+            })
+            .collect(),
+        ..Outcome::default()
+    })
+}
