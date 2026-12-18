@@ -1,0 +1,895 @@
+//! The driver contract (D1–D20) on every backend, through the public
+//! facade, observed through independent connections. SQLite always runs;
+//! PostgreSQL, MySQL and MongoDB run against `MIGRATER_TEST_*_URL` servers
+//! and fail in CI when the URL is unset (R9).
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "test helpers are outside #[test] functions"
+)]
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use migrater::{
+    Backend, Database, Environment, Error, Event, FailureKind, FileMigration, MigrationObserver,
+    MigrationState, Operation, RecoverAction, Registry, ResolvedConfig, Schema, Secret,
+    TransactionMode, Version,
+};
+use migrater_testkit::{contract, crash, observe, services};
+use mongodb::bson::{Bson, DateTime, Document, doc};
+use sqlx::{Connection, Row};
+
+/// One fresh database on one server.
+struct Fixture {
+    backend: Backend,
+    url: String,
+    project: String,
+    _dir: Option<tempfile::TempDir>,
+}
+
+fn replace_database(url: &str, name: &str) -> String {
+    let (head, tail) = url.split_once("://").unwrap();
+    let (authority, rest) = tail.split_once('/').unwrap_or((tail, ""));
+    let query = rest
+        .split_once('?')
+        .map(|(_, q)| format!("?{q}"))
+        .unwrap_or_default();
+    format!("{head}://{authority}/{name}{query}")
+}
+
+async fn fixture(backend: Backend, service: &str) -> Option<Fixture> {
+    let project = observe::unique("p");
+    if backend == Backend::Sqlite {
+        let dir = tempfile::tempdir().unwrap();
+        let url = dir.path().join("app.db").display().to_string();
+        return Some(Fixture {
+            backend,
+            url,
+            project,
+            _dir: Some(dir),
+        });
+    }
+    let base = services::require(service).unwrap()?;
+    let name = observe::unique("migrater");
+    match backend {
+        Backend::Postgres => {
+            let mut conn = sqlx::PgConnection::connect(&base).await.unwrap();
+            sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE DATABASE {name}")))
+                .execute(&mut conn)
+                .await
+                .unwrap();
+            conn.close().await.unwrap();
+        }
+        Backend::Mysql => {
+            let mut conn = sqlx::MySqlConnection::connect(&base).await.unwrap();
+            sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE DATABASE {name}")))
+                .execute(&mut conn)
+                .await
+                .unwrap();
+            conn.close().await.unwrap();
+        }
+        _ => {}
+    }
+    Some(Fixture {
+        backend,
+        url: replace_database(&base, &name),
+        project,
+        _dir: None,
+    })
+}
+
+impl Fixture {
+    fn config(&self) -> ResolvedConfig {
+        let config = match self.backend {
+            Backend::Sqlite => ResolvedConfig::sqlite(&self.project, &self.url).unwrap(),
+            backend => {
+                ResolvedConfig::url(&self.project, backend, Secret::new(self.url.clone())).unwrap()
+            }
+        };
+        let mut config = config.with_environment(Environment::Test, true);
+        config.connection.lock_wait = Duration::from_secs(2);
+        config
+    }
+
+    async fn database(&self) -> Database {
+        Database::connect(self.config())
+            .await
+            .unwrap()
+            .with_context(|mut context| {
+                context.policy = context.policy.confirmed(true);
+                context
+            })
+    }
+
+    fn sql(&self) -> bool {
+        self.backend.is_sql()
+    }
+
+    /// User objects, as an independent connection sees them.
+    async fn objects(&self) -> Vec<String> {
+        let mut names: Vec<String> = match self.backend {
+            Backend::Sqlite => {
+                if !std::path::Path::new(&self.url).exists() {
+                    return Vec::new();
+                }
+                let mut conn = sqlx::SqliteConnection::connect(&format!("sqlite://{}", self.url))
+                    .await
+                    .unwrap();
+                let rows = sqlx::query("SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
+                    .fetch_all(&mut conn).await.unwrap();
+                conn.close().await.unwrap();
+                rows.iter().map(|r| r.get::<String, _>(0)).collect()
+            }
+            Backend::Postgres => {
+                let mut conn = sqlx::PgConnection::connect(&self.url).await.unwrap();
+                let rows = sqlx::query("SELECT table_name::text FROM information_schema.tables WHERE table_schema = current_schema()")
+                    .fetch_all(&mut conn).await.unwrap();
+                conn.close().await.unwrap();
+                rows.iter().map(|r| r.get::<String, _>(0)).collect()
+            }
+            Backend::Mysql => {
+                let mut conn = sqlx::MySqlConnection::connect(&self.url).await.unwrap();
+                let rows = sqlx::query("SELECT CAST(table_name AS CHAR) FROM information_schema.tables WHERE table_schema = DATABASE()")
+                    .fetch_all(&mut conn).await.unwrap();
+                conn.close().await.unwrap();
+                rows.iter().map(|r| r.get::<String, _>(0)).collect()
+            }
+            _ => {
+                let client = mongodb::Client::with_uri_str(&self.url).await.unwrap();
+                let db = client.default_database().unwrap();
+                let names = db.list_collection_names().await.unwrap();
+                client.shutdown().await;
+                names
+            }
+        };
+        names.sort();
+        names
+    }
+
+    async fn user_objects(&self) -> Vec<String> {
+        self.objects()
+            .await
+            .into_iter()
+            .filter(|n| !observe::is_bookkeeping(n))
+            .collect()
+    }
+
+    async fn history(&self) -> i64 {
+        if !self
+            .objects()
+            .await
+            .iter()
+            .any(|n| n == "_migrater_history")
+        {
+            return 0;
+        }
+        match self.backend {
+            Backend::Sqlite => {
+                let mut conn = sqlx::SqliteConnection::connect(&format!("sqlite://{}", self.url))
+                    .await
+                    .unwrap();
+                let n = sqlx::query_scalar("SELECT COUNT(*) FROM _migrater_history")
+                    .fetch_one(&mut conn)
+                    .await
+                    .unwrap();
+                conn.close().await.unwrap();
+                n
+            }
+            Backend::Postgres => {
+                let mut conn = sqlx::PgConnection::connect(&self.url).await.unwrap();
+                let n = sqlx::query_scalar("SELECT COUNT(*) FROM _migrater_history")
+                    .fetch_one(&mut conn)
+                    .await
+                    .unwrap();
+                conn.close().await.unwrap();
+                n
+            }
+            Backend::Mysql => {
+                let mut conn = sqlx::MySqlConnection::connect(&self.url).await.unwrap();
+                let n = sqlx::query_scalar("SELECT COUNT(*) FROM _migrater_history")
+                    .fetch_one(&mut conn)
+                    .await
+                    .unwrap();
+                conn.close().await.unwrap();
+                n
+            }
+            _ => {
+                let client = mongodb::Client::with_uri_str(&self.url).await.unwrap();
+                let n = client
+                    .default_database()
+                    .unwrap()
+                    .collection::<Document>("_migrater_history")
+                    .count_documents(doc! {})
+                    .await
+                    .unwrap();
+                client.shutdown().await;
+                i64::try_from(n).unwrap()
+            }
+        }
+    }
+
+    /// Creates an object Migrater does not manage.
+    async fn unmanaged(&self, name: &str) {
+        match self.backend {
+            Backend::Sqlite | Backend::Postgres | Backend::Mysql => {
+                let sql = format!("CREATE TABLE {name} (id INTEGER)");
+                self.execute(&sql).await;
+            }
+            _ => {
+                let client = mongodb::Client::with_uri_str(&self.url).await.unwrap();
+                client
+                    .default_database()
+                    .unwrap()
+                    .create_collection(name)
+                    .await
+                    .unwrap();
+                client.shutdown().await;
+            }
+        }
+    }
+
+    async fn drop_unmanaged(&self, name: &str) {
+        match self.backend {
+            Backend::Sqlite | Backend::Postgres | Backend::Mysql => {
+                self.execute(&format!("DROP TABLE {name}")).await
+            }
+            _ => {
+                let client = mongodb::Client::with_uri_str(&self.url).await.unwrap();
+                client
+                    .default_database()
+                    .unwrap()
+                    .collection::<Document>(name)
+                    .drop()
+                    .await
+                    .unwrap();
+                client.shutdown().await;
+            }
+        }
+    }
+
+    async fn execute(&self, sql: &str) {
+        let sql = sqlx::AssertSqlSafe(sql.to_owned());
+        match self.backend {
+            Backend::Sqlite => {
+                let mut conn =
+                    sqlx::SqliteConnection::connect(&format!("sqlite://{}?mode=rwc", self.url))
+                        .await
+                        .unwrap();
+                sqlx::raw_sql(sql).execute(&mut conn).await.unwrap();
+                conn.close().await.unwrap();
+            }
+            Backend::Postgres => {
+                let mut conn = sqlx::PgConnection::connect(&self.url).await.unwrap();
+                sqlx::raw_sql(sql).execute(&mut conn).await.unwrap();
+                conn.close().await.unwrap();
+            }
+            _ => {
+                let mut conn = sqlx::MySqlConnection::connect(&self.url).await.unwrap();
+                sqlx::raw_sql(sql).execute(&mut conn).await.unwrap();
+                conn.close().await.unwrap();
+            }
+        }
+    }
+}
+
+/// A reversible migration creating one table or collection.
+fn create(fixture: &Fixture, version: u64, name: &str) -> FileMigration {
+    let (mut up, mut down) = (Schema::default(), Schema::default());
+    if fixture.sql() {
+        up.create_table(name, |t| t.id()).unwrap();
+        down.drop_table(name).unwrap();
+    } else {
+        up.create_collection(name, None).unwrap();
+        down.drop_collection(name).unwrap();
+    }
+    FileMigration {
+        meta: migrater::MigrationMeta::new(Version::new(version).unwrap(), name),
+        up: up.into_operations(),
+        down: down.into_operations(),
+    }
+}
+
+/// Creates one object, then fails at its second operation.
+fn broken(fixture: &Fixture, version: u64) -> FileMigration {
+    let mut migration = create(fixture, version, "half_done");
+    migration.meta.name = "broken".into();
+    if fixture.sql() {
+        migration
+            .up
+            .push(Operation::raw_sql("INSERT INTO nowhere VALUES (1)"));
+    } else {
+        let mut schema = Schema::default();
+        schema.set_validator("nowhere", None).unwrap();
+        migration.up.extend(schema.into_operations());
+    }
+    migration
+}
+
+fn registry(migrations: Vec<FileMigration>) -> Registry {
+    migrations
+        .into_iter()
+        .fold(Registry::default(), Registry::with)
+}
+
+async fn migrate(
+    fixture: &Fixture,
+    migrations: Vec<FileMigration>,
+) -> migrater::Result<migrater::ExecutionReport> {
+    fixture
+        .database()
+        .await
+        .migrator(registry(migrations))
+        .await?
+        .validate()?
+        .plan()?
+        .execute()
+        .await
+}
+
+// D1: status and dry runs create no database, table or file.
+async fn reads_create_nothing(fixture: Fixture) {
+    let database = fixture.database().await;
+    let migrations = vec![create(&fixture, 20_260_101_000_001, "users")];
+    let before = fixture
+        ._dir
+        .as_ref()
+        .map(|d| migrater_testkit::fsdiff::Snapshot::of(d.path()).unwrap());
+    let rows = database
+        .status(&registry(migrations.clone()))
+        .await
+        .unwrap();
+    assert_eq!(rows[0].state, MigrationState::Pending);
+    let planned = database
+        .migrator(registry(migrations))
+        .await
+        .unwrap()
+        .validate()
+        .unwrap()
+        .plan()
+        .unwrap();
+    assert_eq!(planned.dry_run().unwrap().steps.len(), 1);
+    database.inspector().await.unwrap();
+    if let (Some(before), Some(dir)) = (before, &fixture._dir) {
+        assert!(
+            before
+                .changes(&migrater_testkit::fsdiff::Snapshot::of(dir.path()).unwrap())
+                .is_empty()
+        );
+    }
+    assert!(
+        fixture.objects().await.is_empty(),
+        "a read created {:?}",
+        fixture.objects().await
+    );
+}
+
+// D2 and idempotence: a second run writes nothing; on SQLite no WAL
+// sidecar is left once the run reports.
+async fn the_session_is_closed_before_reporting(fixture: Fixture) {
+    let migrations = vec![
+        create(&fixture, 20_260_101_000_001, "users"),
+        create(&fixture, 20_260_101_000_002, "posts"),
+    ];
+    let first = migrate(&fixture, migrations.clone()).await.unwrap();
+    assert_eq!((first.batch, first.applied.len()), (Some(1), 2));
+    if let Some(dir) = &fixture._dir {
+        let files = migrater_testkit::fsdiff::Snapshot::of(dir.path())
+            .unwrap()
+            .names();
+        assert_eq!(files, ["app.db"]);
+    }
+    let second = migrate(&fixture, migrations).await.unwrap();
+    assert!(second.applied.is_empty());
+    assert_eq!(fixture.user_objects().await, ["posts", "users"]);
+    assert_eq!(fixture.history().await, 2);
+}
+
+// D3: two runners planned from the same history; exactly one applies.
+async fn competing_runners_apply_once(fixture: Fixture) {
+    let migrations = vec![create(&fixture, 20_260_101_000_001, "users")];
+    let a = fixture
+        .database()
+        .await
+        .migrator(registry(migrations.clone()))
+        .await
+        .unwrap()
+        .validate()
+        .unwrap()
+        .plan()
+        .unwrap();
+    let b = fixture
+        .database()
+        .await
+        .migrator(registry(migrations))
+        .await
+        .unwrap()
+        .validate()
+        .unwrap()
+        .plan()
+        .unwrap();
+    let (a, b) = tokio::join!(a.execute(), b.execute());
+    let outcomes = [a, b];
+    assert_eq!(outcomes.iter().filter(|o| o.is_ok()).count(), 1);
+    let loser = outcomes.iter().find_map(|o| o.as_ref().err()).unwrap();
+    assert_eq!(loser.kind(), FailureKind::Contention, "{loser}");
+    assert_eq!(fixture.history().await, 1);
+}
+
+// D7, D9, D14, D16, D20: a failing step leaves what its backend promises,
+// and the lock is free at once afterwards.
+async fn the_lock_is_free_after_a_failure(fixture: Fixture) {
+    let good = create(&fixture, 20_260_101_000_001, "users");
+    let error = migrate(
+        &fixture,
+        vec![good.clone(), broken(&fixture, 20_260_101_000_002)],
+    )
+    .await
+    .unwrap_err();
+    match fixture.backend {
+        Backend::Sqlite => {
+            assert_eq!(error.kind(), FailureKind::TransactionAborted, "{error}");
+            assert!(
+                fixture.user_objects().await.is_empty(),
+                "the whole batch rolls back"
+            );
+            assert_eq!(fixture.history().await, 0);
+        }
+        Backend::Postgres => {
+            assert_eq!(error.kind(), FailureKind::TransactionAborted, "{error}");
+            assert!(
+                matches!(&error, Error::Partial { completed, .. } if completed == &["users"]),
+                "{error}"
+            );
+            assert_eq!(fixture.user_objects().await, ["users"]);
+            assert_eq!(fixture.history().await, 1);
+        }
+        _ => {
+            assert_eq!(error.kind(), FailureKind::StepFailed, "{error}");
+            assert_eq!(fixture.history().await, 1);
+            assert!(
+                fixture
+                    .user_objects()
+                    .await
+                    .contains(&"half_done".to_owned()),
+                "the first statement persisted and is journaled"
+            );
+            let blocked = migrate(
+                &fixture,
+                vec![good.clone(), broken(&fixture, 20_260_101_000_002)],
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(blocked.kind(), FailureKind::RecoveryRequired, "{blocked}");
+            let database = fixture.database().await;
+            let registry = registry(vec![good.clone(), broken(&fixture, 20_260_101_000_002)]);
+            database
+                .recover(&registry, RecoverAction::MarkRolledBack)
+                .await
+                .unwrap();
+        }
+    }
+    // The lock is free: a run with a two-second wait does not time out.
+    let started = std::time::Instant::now();
+    migrate(&fixture, vec![good]).await.unwrap();
+    assert!(started.elapsed() < Duration::from_secs(2));
+}
+
+// D17: fresh refuses unmanaged objects and drops only managed ones.
+async fn fresh_drops_only_managed_objects(fixture: Fixture) {
+    let migrations = vec![create(&fixture, 20_260_101_000_001, "users")];
+    migrate(&fixture, migrations.clone()).await.unwrap();
+    fixture.unmanaged("external_notes").await;
+    let database = fixture.database().await;
+    let refused = database
+        .migrator(registry(migrations.clone()))
+        .await
+        .unwrap()
+        .validate()
+        .unwrap()
+        .plan_fresh()
+        .await;
+    assert!(
+        matches!(refused, Err(Error::Unmanaged(ref names)) if names.iter().any(|n| n.ends_with("external_notes")))
+    );
+    fixture.drop_unmanaged("external_notes").await;
+    let report = database
+        .migrator(registry(migrations))
+        .await
+        .unwrap()
+        .validate()
+        .unwrap()
+        .plan_fresh()
+        .await
+        .unwrap()
+        .execute()
+        .await
+        .unwrap();
+    assert_eq!(report.applied.len(), 1);
+    assert_eq!(fixture.user_objects().await, ["users"]);
+    assert_eq!(fixture.history().await, 1);
+}
+
+// D18: an irreversible step refuses the whole rollback before any write.
+async fn rollback_refuses_unsafe_plans(fixture: Fixture) {
+    let users = create(&fixture, 20_260_101_000_001, "users");
+    let mut legacy = create(&fixture, 20_260_101_000_002, "legacy");
+    migrate(&fixture, vec![users.clone()]).await.unwrap();
+    legacy.down.clear();
+    legacy.meta.irreversible = Some("drops archived data".into());
+    migrate(&fixture, vec![users.clone(), legacy.clone()])
+        .await
+        .unwrap();
+    let database = fixture.database().await;
+    let refused = database
+        .migrator(registry(vec![users.clone(), legacy.clone()]))
+        .await
+        .unwrap()
+        .validate()
+        .unwrap()
+        .plan_rollback(2);
+    assert!(matches!(refused, Err(Error::Irreversible(..))));
+    assert_eq!(fixture.history().await, 2);
+    // Without guards, the same rollback refuses at execution.
+    let unguarded = Database::connect(
+        fixture
+            .config()
+            .with_environment(Environment::Production, true),
+    )
+    .await
+    .unwrap();
+    let plan = unguarded
+        .migrator(registry(vec![users.clone(), legacy.clone()]))
+        .await
+        .unwrap()
+        .validate()
+        .unwrap()
+        .plan_rollback(1);
+    assert!(plan.is_err());
+    let one = database.migrator(registry(vec![users.clone()])).await;
+    assert!(matches!(
+        one.and_then(|m| m.validate())
+            .and_then(|m| m.plan_rollback(1)),
+        Err(Error::MissingDefinition(_))
+    ));
+}
+
+// D20: each failure kind comes from the failure, not the message.
+async fn failures_are_classified(fixture: Fixture) {
+    let mut draft = create(&fixture, 20_260_101_000_001, "users");
+    draft.meta.draft = true;
+    assert_eq!(
+        migrate(&fixture, vec![draft]).await.unwrap_err().kind(),
+        FailureKind::Validation
+    );
+    let production = Database::connect(
+        fixture
+            .config()
+            .with_environment(Environment::Production, true),
+    )
+    .await
+    .unwrap();
+    migrate(
+        &fixture,
+        vec![create(&fixture, 20_260_101_000_001, "users")],
+    )
+    .await
+    .unwrap();
+    let refused = production
+        .migrator(registry(vec![create(
+            &fixture,
+            20_260_101_000_001,
+            "users",
+        )]))
+        .await
+        .unwrap()
+        .validate()
+        .unwrap()
+        .plan_rollback(1)
+        .unwrap()
+        .execute()
+        .await
+        .unwrap_err();
+    assert_eq!(refused.kind(), FailureKind::Refused);
+    assert_eq!(fixture.history().await, 1);
+}
+
+/// Aborts the process right after a journaled statement ran.
+struct Abort;
+
+impl MigrationObserver for Abort {
+    fn event(&self, event: &Event<'_>) {
+        if matches!(event, Event::StatementFinished { .. })
+            && crash::FaultPoint::current() == Some(crash::FaultPoint::AfterStatement)
+        {
+            crash::now();
+        }
+    }
+}
+
+fn journaled(fixture: &Fixture) -> FileMigration {
+    let mut migration = create(fixture, 20_260_101_000_001, "users");
+    migration.meta.transaction = TransactionMode::Disabled;
+    migration
+}
+
+/// Runs in the child process only, with the fault point set.
+#[tokio::test]
+async fn crash_child() {
+    let (Some(_), Ok(spec)) = (
+        crash::FaultPoint::current(),
+        std::env::var("MIGRATER_TEST_CRASH_TARGET"),
+    ) else {
+        return;
+    };
+    let mut parts = spec.splitn(3, '|');
+    let backend: Backend = parts.next().unwrap().parse().unwrap();
+    let project = parts.next().unwrap().to_owned();
+    let url = parts.next().unwrap().to_owned();
+    let fixture = Fixture {
+        backend,
+        url,
+        project,
+        _dir: None,
+    };
+    // A short lease, so the parent can take over once the child is dead.
+    let database = fixture.database().await.with_context(|mut c| {
+        c.policy.lock.lease = Duration::from_secs(1);
+        c.with_observer(Arc::new(Abort))
+    });
+    let _ = database
+        .migrator(registry(vec![journaled(&fixture)]))
+        .await
+        .unwrap()
+        .validate()
+        .unwrap()
+        .plan()
+        .unwrap()
+        .execute()
+        .await;
+    exit_without_crashing();
+}
+
+fn exit_without_crashing() {
+    std::process::exit(99);
+}
+
+// D9: a statement whose outcome was never written blocks every write
+// until `recover`, which resumes from what the schema shows.
+async fn an_interrupted_statement_blocks_until_recover(fixture: Fixture) {
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "crash_child",
+            "--nocapture",
+            "--test-threads",
+            "1",
+        ])
+        .env(crash::VARIABLE, crash::FaultPoint::AfterStatement.as_str())
+        .env(
+            "MIGRATER_TEST_CRASH_TARGET",
+            format!("{}|{}|{}", fixture.backend, fixture.project, fixture.url),
+        )
+        .status()
+        .unwrap();
+    assert!(
+        !status.success() && status.code() != Some(99),
+        "the child must die mid-run: {status}"
+    );
+    let rows = fixture
+        .database()
+        .await
+        .status(&registry(vec![journaled(&fixture)]))
+        .await
+        .unwrap();
+    assert_eq!(rows[0].state, MigrationState::Interrupted);
+    let blocked = migrate(&fixture, vec![journaled(&fixture)])
+        .await
+        .unwrap_err();
+    assert_eq!(blocked.kind(), FailureKind::RecoveryRequired);
+    let resolved = fixture
+        .database()
+        .await
+        .recover(&registry(vec![journaled(&fixture)]), RecoverAction::Resume)
+        .await
+        .unwrap();
+    assert_eq!(resolved.len(), 1, "{resolved:?}");
+    assert_eq!(fixture.history().await, 1);
+    assert!(
+        migrate(&fixture, vec![journaled(&fixture)])
+            .await
+            .unwrap()
+            .applied
+            .is_empty()
+    );
+}
+
+macro_rules! suite {
+    ($module:ident, $backend:expr, $service:literal) => {
+        mod $module {
+            use super::*;
+
+            macro_rules! case {
+                ($name:ident) => {
+                    #[tokio::test]
+                    async fn $name() {
+                        if let Some(fixture) = fixture($backend, $service).await {
+                            super::$name(fixture).await;
+                        }
+                    }
+                };
+            }
+
+            case!(reads_create_nothing);
+            case!(the_session_is_closed_before_reporting);
+            case!(competing_runners_apply_once);
+            case!(the_lock_is_free_after_a_failure);
+            case!(fresh_drops_only_managed_objects);
+            case!(rollback_refuses_unsafe_plans);
+            case!(failures_are_classified);
+            case!(an_interrupted_statement_blocks_until_recover);
+        }
+    };
+}
+
+suite!(sqlite, Backend::Sqlite, "sqlite");
+suite!(postgres, Backend::Postgres, "postgres");
+suite!(mysql, Backend::Mysql, "mysql");
+suite!(mongodb_replica_set, Backend::Mongodb, "mongodb");
+suite!(mongodb_standalone, Backend::Mongodb, "mongodb_standalone");
+
+#[test]
+fn cases_cover_the_contract() {
+    let source = include_str!("services.rs");
+    for name in contract::names() {
+        assert!(
+            source.contains(&format!("case!({name});")),
+            "no case for {name}"
+        );
+    }
+}
+
+// D8: a waiter polls, so it never deadlocks with the holder's concurrent
+// index build.
+#[tokio::test]
+async fn postgres_concurrent_index_with_a_waiting_runner() {
+    let Some(fixture) = fixture(Backend::Postgres, "postgres").await else {
+        return;
+    };
+    migrate(
+        &fixture,
+        vec![create(&fixture, 20_260_101_000_001, "users")],
+    )
+    .await
+    .unwrap();
+    fixture
+        .execute("INSERT INTO users SELECT FROM generate_series(1, 200000)")
+        .await;
+    let mut index = Schema::default();
+    index
+        .create_index("users_id_idx", "users", &["id"], |i| {
+            i.concurrently();
+        })
+        .unwrap();
+    let mut drop = Schema::default();
+    drop.drop_index_concurrently("users", "users_id_idx")
+        .unwrap();
+    let build = FileMigration {
+        meta: migrater::MigrationMeta::new(
+            Version::new(20_260_101_000_002).unwrap(),
+            "users_id_idx",
+        ),
+        up: index.into_operations(),
+        down: drop.into_operations(),
+    };
+    let all = vec![create(&fixture, 20_260_101_000_001, "users"), build];
+    let holder = fixture
+        .database()
+        .await
+        .migrator(registry(all.clone()))
+        .await
+        .unwrap()
+        .validate()
+        .unwrap()
+        .plan()
+        .unwrap();
+    let mut waiting = fixture.config();
+    waiting.connection.lock_wait = Duration::from_secs(60);
+    let waiter = Database::connect(waiting)
+        .await
+        .unwrap()
+        .migrator(registry(all))
+        .await
+        .unwrap()
+        .validate()
+        .unwrap()
+        .plan()
+        .unwrap();
+    let (held, waited) = tokio::time::timeout(Duration::from_secs(120), async {
+        tokio::join!(holder.execute(), async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            waiter.execute().await
+        })
+    })
+    .await
+    .expect("no deadlock");
+    held.unwrap();
+    assert_eq!(waited.unwrap_err().kind(), FailureKind::Contention);
+    let mut conn = sqlx::PgConnection::connect(&fixture.url).await.unwrap();
+    let valid: bool = sqlx::query_scalar(
+        "SELECT indisvalid FROM pg_index WHERE indexrelid = 'users_id_idx'::regclass",
+    )
+    .fetch_one(&mut conn)
+    .await
+    .unwrap();
+    assert!(valid);
+    conn.close().await.unwrap();
+}
+
+// D15: an expired lease is taken over with a new token; a live one makes
+// the run wait and then give up with nothing written.
+async fn lease(fixture: Fixture) {
+    let client = mongodb::Client::with_uri_str(&fixture.url).await.unwrap();
+    let db = client.default_database().unwrap();
+    let leases = db.collection::<Document>("_migrater_lock");
+    let past = DateTime::from_millis(DateTime::now().timestamp_millis() - 60_000);
+    leases
+        .insert_one(
+            doc! { "_id": &fixture.project, "owner": "ghost", "token": 5_i64, "expires_at": past },
+        )
+        .await
+        .unwrap();
+    migrate(
+        &fixture,
+        vec![create(&fixture, 20_260_101_000_001, "users")],
+    )
+    .await
+    .unwrap();
+    let journal = db
+        .collection::<Document>("_migrater_journal")
+        .find_one(doc! { "project": &fixture.project })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        journal.get("token"),
+        Some(&Bson::Int64(6)),
+        "the takeover bumped the fencing token"
+    );
+    assert!(
+        leases
+            .find_one(doc! { "_id": &fixture.project })
+            .await
+            .unwrap()
+            .is_none(),
+        "released after the run"
+    );
+    let future = DateTime::from_millis(DateTime::now().timestamp_millis() + 600_000);
+    leases.insert_one(doc! { "_id": &fixture.project, "owner": "ghost", "token": 9_i64, "expires_at": future }).await.unwrap();
+    let contended = migrate(
+        &fixture,
+        vec![
+            create(&fixture, 20_260_101_000_001, "users"),
+            create(&fixture, 20_260_101_000_002, "posts"),
+        ],
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(contended.kind(), FailureKind::Contention);
+    assert_eq!(fixture.history().await, 1);
+    client.shutdown().await;
+}
+
+#[tokio::test]
+async fn mongodb_lease_takeover_and_contention() {
+    if let Some(fixture) = fixture(Backend::Mongodb, "mongodb").await {
+        lease(fixture).await;
+    }
+}
+
+#[tokio::test]
+async fn mongodb_standalone_lease_takeover_and_contention() {
+    if let Some(fixture) = fixture(Backend::Mongodb, "mongodb_standalone").await {
+        lease(fixture).await;
+    }
+}

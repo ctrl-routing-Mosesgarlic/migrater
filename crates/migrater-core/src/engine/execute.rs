@@ -441,6 +441,10 @@ impl Executor<'_> {
                     source,
                 });
             }
+            observer.event(&Event::StatementFinished {
+                name: work.name(),
+                statement: step,
+            });
             if index + 1 < total {
                 session
                     .journal(&intent.outcome(StepResult::Ok))

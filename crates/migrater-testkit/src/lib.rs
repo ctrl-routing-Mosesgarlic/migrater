@@ -1,4 +1,11 @@
-//! Reference decisions for the contract suite. These helpers have no database access.
+//! Test support for Migrater, with no dependency on Migrater itself (R3):
+//! the suites in `tests/` combine these helpers with the facade.
+pub mod contract;
+pub mod crash;
+pub mod fixtures;
+pub mod fsdiff;
+pub mod observe;
+pub mod services;
 
 /// A destructive write needs the selected target's policy and this invocation's consent.
 ///

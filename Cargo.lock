@@ -1572,6 +1572,8 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "jsonschema",
+ "migrater",
+ "mongodb",
  "serde",
  "serde_json",
  "sha2",

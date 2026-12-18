@@ -9,14 +9,19 @@ publish = false
 [lints]
 workspace = true
 
+[dependencies]
+tempfile.workspace = true
+
 [dev-dependencies]
+clap.workspace = true
 jsonschema.workspace = true
+migrater = { workspace = true, features = ["sqlite", "postgres", "mysql", "mongodb", "macros"] }
+mongodb.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-sqlx = { workspace = true, features = ["sqlite"] }
+sqlx = { workspace = true, features = ["sqlite", "postgres", "mysql"] }
 tempfile.workspace = true
+thiserror.workspace = true
 tokio.workspace = true
 toml.workspace = true
-clap.workspace = true
-thiserror.workspace = true

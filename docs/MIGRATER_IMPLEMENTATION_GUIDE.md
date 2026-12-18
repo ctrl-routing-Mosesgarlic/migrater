@@ -795,7 +795,7 @@ The slice implements `Validation`, `Contention`, `TransactionAborted`, `Database
 
 - Driver 3.11.0 supports MongoDB 4.4 and later. Test a replica set and a standalone server.
 - Bookkeeping collections mirror the SQL tables with JSON Schema validators from `contracts/history/mongodb/`.
-- Lease (D15), acquisition and renewal in one call. `$$NOW` is an aggregation variable, so the filter must use `$expr`:
+- Lease (D15). `$$NOW` is an aggregation variable, so the expiry filter must use `$expr`. MongoDB refuses `$expr` in an upsert's query (code 224, reproduced on 8.3.13), so renewal and takeover use this call **without** upsert, and a missing lease is created by a second call with `upsert: true` and the filter `{ _id: project, owner: { $exists: false } }` (ADR 0019):
 
   ```js
   db._migrater_lock.findOneAndUpdate(
@@ -806,10 +806,10 @@ The slice implements `Validation`, `Contention`, `TransactionAborted`, `Database
           token: { $cond: [ { $eq: ["$owner", me] }, "$token", { $add: [ { $ifNull: ["$token", 0] }, 1 ] } ] },
           owner: me,
           expires_at: { $add: ["$$NOW", ttlMillis] } } } ],
-    { upsert: true, returnDocument: "after", writeConcern: { w: "majority" } })
+    { returnDocument: "after", writeConcern: { w: "majority" } })
   ```
 
-  A duplicate-key error means another runner holds an unexpired lease: poll until `lock_wait`, then exit 4. Every journal and history write is conditional on the lease still holding this run's `token`: inside a transaction on replica sets, as a check then a write on standalone servers. Renew at a third of the lease time; on failure to renew, stop before the next step. **Status:** a design until item 21 proves acquisition, renewal, expiry, takeover and fencing on a real replica set and a real standalone server.
+  On the creating upsert, a duplicate-key error means another runner holds an unexpired lease: poll until `lock_wait`, then exit 4. Every journal and history write is conditional on the lease still holding this run's `token`: inside a transaction on replica sets, as a check then a write on standalone servers. Renew at a third of the lease time; on failure to renew, stop before the next step. **Status:** proved against MongoDB 8.3.13, replica set and standalone, by the service suite.
 - Transactions only on replica sets, and only for data changes or index creation on collections created in the same transaction (D16). Everything else is journaled and **idempotent**: before creating, check `listIndexes`/`listCollections`; after a takeover, reconcile before continuing.
 - SQL operations (`RawSql`, foreign keys) are refused at validation with the backend named.
 

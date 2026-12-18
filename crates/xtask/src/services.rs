@@ -4,7 +4,7 @@
 //! 127.0.0.1 only. The URLs are written to `target/services/env`.
 use std::fs;
 use std::net::TcpListener;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -120,7 +120,11 @@ fn mongodb(dir: &Path, replica: bool) -> Result<Option<String>> {
     if !have("mongod") {
         return Ok(None);
     }
+    // A replica set remembers its members' ports; start from empty data.
     let data = dir.join("data");
+    if data.exists() {
+        fs::remove_dir_all(&data)?;
+    }
     fs::create_dir_all(&data)?;
     let port = free_port()?;
     let mut command = Command::new("mongod");
@@ -175,7 +179,8 @@ fn stop(dir: &Path) {
 }
 
 pub(crate) fn run(action: &str) -> Result {
-    let root = PathBuf::from(ROOT);
+    // Absolute: servers resolve relative paths against their own install directory.
+    let root = std::env::current_dir()?.join(ROOT);
     match action {
         "up" => {
             let mut env = String::new();
@@ -197,7 +202,7 @@ pub(crate) fn run(action: &str) -> Result {
                 match start(&dir)? {
                     Some(url) => {
                         say(&format!("{name}: {url}"));
-                        env += &format!("export {variable}={url}\n");
+                        env += &format!("export {variable}='{url}'\n");
                     }
                     None => say(&format!("{name}: server binary not on PATH; not started")),
                 }

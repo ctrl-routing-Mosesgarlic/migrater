@@ -7,12 +7,32 @@ use crate::Direction;
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Event<'a> {
-    Planned { steps: usize },
-    LockAcquired { waited: Duration },
-    StepStarted { name: &'a str, direction: Direction },
-    StatementStarted { name: &'a str, statement: u32 },
-    StepFinished { name: &'a str, duration: Duration },
-    Committed { batch: Option<i64> },
+    Planned {
+        steps: usize,
+    },
+    LockAcquired {
+        waited: Duration,
+    },
+    StepStarted {
+        name: &'a str,
+        direction: Direction,
+    },
+    StatementStarted {
+        name: &'a str,
+        statement: u32,
+    },
+    /// A journaled statement ran; its outcome row is not written yet.
+    StatementFinished {
+        name: &'a str,
+        statement: u32,
+    },
+    StepFinished {
+        name: &'a str,
+        duration: Duration,
+    },
+    Committed {
+        batch: Option<i64>,
+    },
 }
 
 /// Receives events. Methods take `&self` and return nothing.

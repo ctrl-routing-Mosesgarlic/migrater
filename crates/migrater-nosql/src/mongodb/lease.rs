@@ -22,6 +22,13 @@ fn is_duplicate(error: &mongodb::error::Error) -> bool {
 }
 
 /// One attempt: the lease's token when this owner now holds it.
+///
+/// Two atomic single-document steps (ADR 0019). MongoDB refuses `$expr` in
+/// the query of an upsert (code 224, `QueryFeatureNotAllowed`, reproduced on
+/// 8.3.13), so the expiry test and the creation cannot share one call:
+/// 1. renew our own lease or take over an expired one, without upsert;
+/// 2. create the lease when none exists, with an upsert whose filter has no
+///    `$expr`; a duplicate key there means another run holds it.
 async fn attempt(
     db: &Database,
     project: &str,
@@ -29,27 +36,43 @@ async fn attempt(
     lease: Duration,
 ) -> Result<Option<i64>, DriverError> {
     let ttl = i64::try_from(lease.as_millis()).unwrap_or(i64::MAX);
-    let filter = doc! {
-        "_id": project,
-        "$or": [ { "owner": owner }, { "$expr": { "$lt": ["$expires_at", "$$NOW"] } } ],
-    };
-    let update = vec![doc! { "$set": {
-        "token": { "$cond": [ { "$eq": ["$owner", owner] }, "$token",
-                               { "$add": [ { "$ifNull": ["$token", Bson::Int64(0)] }, Bson::Int64(1) ] } ] },
-        "owner": owner,
-        "expires_at": { "$add": ["$$NOW", Bson::Int64(ttl)] },
-    } }];
-    let result = db
-        .collection::<Document>(COLLECTION)
-        .find_one_and_update(filter, update)
+    let leases = db.collection::<Document>(COLLECTION);
+    let takeover = leases
+        .find_one_and_update(
+            doc! {
+                "_id": project,
+                "$or": [ { "owner": owner }, { "$expr": { "$lt": ["$expires_at", "$$NOW"] } } ],
+            },
+            vec![doc! { "$set": {
+                "token": { "$cond": [ { "$eq": ["$owner", owner] }, "$token", { "$add": ["$token", Bson::Int64(1)] } ] },
+                "owner": owner,
+                "expires_at": { "$add": ["$$NOW", Bson::Int64(ttl)] },
+            } }],
+        )
+        .return_document(ReturnDocument::After)
+        .write_concern(WriteConcern::majority())
+        .await
+        .map_err(classify)?;
+    if let Some(lease) = takeover {
+        return Ok(Some(lease.get_i64("token")?));
+    }
+    let created = leases
+        .find_one_and_update(
+            doc! { "_id": project, "owner": { "$exists": false } },
+            vec![doc! { "$set": {
+                "owner": owner,
+                "token": Bson::Int64(1),
+                "expires_at": { "$add": ["$$NOW", Bson::Int64(ttl)] },
+            } }],
+        )
         .upsert(true)
         .return_document(ReturnDocument::After)
         .write_concern(WriteConcern::majority())
         .await;
-    match result {
+    match created {
         Ok(Some(lease)) => Ok(Some(lease.get_i64("token")?)),
         Ok(None) => Ok(None),
-        // Another runner holds an unexpired lease: the upsert collided.
+        // Another run holds an unexpired lease: the upsert collided on `_id`.
         Err(error) if is_duplicate(&error) => Ok(None),
         Err(error) => Err(classify(error)),
     }
