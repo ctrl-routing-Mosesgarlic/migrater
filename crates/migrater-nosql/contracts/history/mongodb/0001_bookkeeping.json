@@ -1,0 +1,46 @@
+{
+  "format": 1,
+  "internal_version": 1,
+  "collections": [
+    {"name": "_migrater_meta", "validator": {"$jsonSchema": {"bsonType": "object", "required": ["_id", "applied_at"],
+      "properties": {"_id": {"bsonType": ["int", "long"]}, "applied_at": {"bsonType": "date"}}}}},
+    {"name": "_migrater_history", "validator": {"$jsonSchema": {"bsonType": "object",
+      "required": ["project", "version", "name", "checksum", "down_checksum", "batch", "ordinal", "applied_at", "duration_ms", "run_id", "tool_version"],
+      "properties": {
+        "project": {"bsonType": "string"}, "version": {"bsonType": "long", "minimum": 19700101000000, "maximum": 99991231235959},
+        "name": {"bsonType": "string"}, "checksum": {"bsonType": "string", "pattern": "^sha256:v1:[0-9a-f]{64}$"},
+        "down_checksum": {"bsonType": "string", "pattern": "^sha256:v1:[0-9a-f]{64}$"},
+        "batch": {"bsonType": "long", "minimum": 1}, "ordinal": {"bsonType": "long", "minimum": 1},
+        "applied_at": {"bsonType": "date"}, "duration_ms": {"bsonType": "long", "minimum": 0},
+        "run_id": {"bsonType": "string"}, "tool_version": {"bsonType": "string"}}}},
+     "indexes": [
+       {"name": "project_version", "keys": {"project": 1, "version": 1}, "unique": true},
+       {"name": "project_name", "keys": {"project": 1, "name": 1}, "unique": true},
+       {"name": "project_ordinal", "keys": {"project": 1, "ordinal": 1}, "unique": true}]},
+    {"name": "_migrater_journal", "validator": {"$jsonSchema": {"bsonType": "object",
+      "required": ["run_id", "project", "version", "direction", "step", "phase", "at"],
+      "properties": {
+        "run_id": {"bsonType": "string"}, "project": {"bsonType": "string"}, "version": {"bsonType": "long"},
+        "direction": {"enum": ["up", "down", "recover", "baseline", "fresh", "seed"]},
+        "step": {"bsonType": ["int", "long"], "minimum": 1}, "phase": {"enum": ["intent", "outcome"]},
+        "result": {"enum": ["ok", "failed", "ambiguous"]}, "at": {"bsonType": "date"}, "detail": {"bsonType": "string"},
+        "token": {"bsonType": "long"}}}},
+     "indexes": [
+       {"name": "journal_key", "keys": {"project": 1, "run_id": 1, "version": 1, "direction": 1, "step": 1, "phase": 1}, "unique": true}]},
+    {"name": "_migrater_objects", "validator": {"$jsonSchema": {"bsonType": "object",
+      "required": ["project", "kind", "schema_name", "object_name", "created_by_version"],
+      "properties": {"project": {"bsonType": "string"}, "kind": {"bsonType": "string"}, "schema_name": {"bsonType": "string"},
+        "object_name": {"bsonType": "string"}, "created_by_version": {"bsonType": "long"}}}},
+     "indexes": [{"name": "object_key", "keys": {"kind": 1, "schema_name": 1, "object_name": 1}, "unique": true}]},
+    {"name": "_migrater_seeds", "validator": {"$jsonSchema": {"bsonType": "object",
+      "required": ["project", "name", "checksum", "applied_at", "run_count"],
+      "properties": {"project": {"bsonType": "string"}, "name": {"bsonType": "string"}, "checksum": {"bsonType": "string"},
+        "applied_at": {"bsonType": "date"}, "run_count": {"bsonType": "long", "minimum": 1}}}},
+     "indexes": [{"name": "project_name", "keys": {"project": 1, "name": 1}, "unique": true}]},
+    {"name": "_migrater_lock", "validator": {"$jsonSchema": {"bsonType": "object",
+      "required": ["_id", "owner", "token", "expires_at"],
+      "properties": {"_id": {"bsonType": "string"}, "owner": {"bsonType": "string"},
+        "token": {"bsonType": "long", "minimum": 1}, "expires_at": {"bsonType": "date"}}}}}
+  ],
+  "down": ["_migrater_lock", "_migrater_seeds", "_migrater_objects", "_migrater_journal", "_migrater_history", "_migrater_meta"]
+}

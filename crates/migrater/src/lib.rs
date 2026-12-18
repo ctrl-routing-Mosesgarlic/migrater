@@ -47,6 +47,8 @@ pub use migrater_schema::{
 
 #[cfg(feature = "macros")]
 pub use migrater_macros::{Migration, migration, schema};
+#[cfg(feature = "mongodb")]
+pub use migrater_nosql::Mongodb;
 #[cfg(feature = "mysql")]
 pub use migrater_sql::Mysql;
 #[cfg(feature = "postgres")]

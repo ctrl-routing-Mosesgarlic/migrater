@@ -38,7 +38,7 @@ Item 01 owns these tests. Each listed increment must keep the same assertions an
 
 ## Provenance and boundaries
 
-The [observations](../fixtures/regressions/observations.toml) retain synthetic outcomes from the isolated Java probes. The [Forge fixtures](../fixtures/java-forge/) translate the users and forms examples and add posts as a synthetic dependency case. [Lifecycle inputs](../fixtures/regressions/lifecycle.toml) exercise the original seven prototype failures. Tests need neither Java nor the temporary probe archive.
+The [observations](../fixtures/regressions/observations.toml) retain synthetic outcomes from the isolated Java probes. The [Forge fixtures](../fixtures/java-forge/) translate the users and forms examples and add posts as a synthetic dependency case. [Lifecycle inputs](../fixtures/regressions/lifecycle.toml) exercise the original seven prototype failures. Tests need neither Java nor the probe archive.
 
 The Java compilation conflicts involved two incompatible dependency return types and two configuration getters with identical erasure. In Rust the test parser decodes dependencies as one list and selects named connections through a typed resolution function. Items 04 and 06 must enforce these contracts in the public API. The consumer lookup test does not add application validation to Migrater.
 

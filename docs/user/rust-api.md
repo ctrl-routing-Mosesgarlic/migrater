@@ -1,0 +1,63 @@
+# The Rust API
+
+## Native migrations
+
+```rust
+use migrater::prelude::*;
+
+#[derive(Migration)]
+#[migration(version = 20261217000100)]
+pub struct CreateUsers;
+
+impl Change for CreateUsers {
+    fn up(&self, schema: &mut Schema) -> Result {
+        schema.create_table("users", |table| {
+            table.id();
+            table.string("email").unique().not_null();
+            table.boolean("active").default(true);
+            table.timestamps();
+        })
+    }
+
+    fn down(&self, schema: &mut Schema) -> Result {
+        schema.drop_table("users")
+    }
+}
+
+#[migrater::migration(version = 20261217000200, depends_on = "create_users", transactional = true)]
+pub struct CreatePosts;
+```
+
+Metadata keys for the derive and the attribute: `version` (required, 14 digits), `name` (default: the type name in snake case), `depends_on`, `priority`, `transactional` (`true` = required, `false` = disabled, absent = preferred), `irreversible = "reason"`, `draft = true`, `revision = "..."` (required with `schema.custom(...)`). Write the derive first and its helper second; write the attribute by path, `#[migrater::migration(...)]`.
+
+`schema!` builds one table with the same builder:
+
+```rust
+let users = migrater::schema! {
+    create users {
+        id: BigInt [primary, auto_increment],
+        email: String(255) [unique, required],
+        active: Boolean [default(true)],
+        timestamps
+    }
+};
+```
+
+`register_migrations![A, B, C]` builds a `Registry`; order does not matter.
+
+## Embedding
+
+```rust
+let config = migrater::ResolvedConfig::load(&migrater::Overrides::default())?;
+let report = migrater::embedded(config, registry).await?;
+```
+
+Or step by step:
+
+```rust
+let database = migrater::Database::connect(config).await?;
+let exists = database.inspector().await?.table_exists("users").await?;
+let report = database.migrator(registry).await?.validate()?.plan()?.execute().await?;
+```
+
+`migrator` reads history without side effects; `execute` takes the lock, checks history again, runs every step and closes its connection before returning. A plan can run only once: `execute` consumes it.

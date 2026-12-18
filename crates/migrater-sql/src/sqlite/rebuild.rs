@@ -237,15 +237,15 @@ pub(crate) async fn script(
     } else {
         None
     };
-    let temporary = format!("\"_migrater_new_{table}\"");
+    let replacement = format!("\"_migrater_new_{table}\"");
     let mut steps = vec![
-        format!("CREATE TABLE {temporary} (\n  {}\n)", parts.join(",\n  ")),
+        format!("CREATE TABLE {replacement} (\n  {}\n)", parts.join(",\n  ")),
         format!(
-            "INSERT INTO {temporary} ({0}) SELECT {0} FROM \"{table}\"",
+            "INSERT INTO {replacement} ({0}) SELECT {0} FROM \"{table}\"",
             copied.join(", ")
         ),
         format!("DROP TABLE \"{table}\""),
-        format!("ALTER TABLE {temporary} RENAME TO \"{table}\""),
+        format!("ALTER TABLE {replacement} RENAME TO \"{table}\""),
     ];
     steps.extend(
         others

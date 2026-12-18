@@ -4,7 +4,7 @@ Build a Rust migration library and two interchangeable Cargo commands, `cargo db
 
 **Work down the numbered checklist in order.** Every item is required. Check an item only when the implementation, tests, public documentation and verification described in that item are in the repository. Keep previous checks green at every increment. A stub, a mock-only adapter or a command that prints success without changing the target cannot satisfy an item.
 
-The temporary SQLite experiment proved Cargo dispatch and basic migration behavior. This document specifies the implementation to build under `migrater/`. No build, example or test may depend on the temporary directory.
+The earlier SQLite experiment proved Cargo dispatch and basic migration behavior. This document specifies the implementation to build under `migrater/`. No build, example or test may depend on the experiment directory.
 
 ## Developer contract
 
@@ -64,7 +64,7 @@ Prefer the simplest representation that enforces each invariant. Use enums and p
 
 - [ ] **02. Bootstrap the workspace.** Create the seven members, workspace manifest, lockfile, license metadata, minimum supported stable Rust version, formatting and lint policy. Forbid unsafe code in project crates. Add CI for formatting, Clippy, unit tests, doctests and example builds. Verify `cargo metadata` resolves the intended dependency graph and the workspace builds from a clean checkout.
 
-- [ ] **03. Prove both Cargo entry points.** Use one `clap` parser and two tiny binaries. Strip Cargo's injected `db` or `mg` argument exactly once, preserve the remaining OS arguments and support direct binary invocation. Install into a temporary root and test help, version, unknown commands, colon syntax and exit codes through real Cargo from outside the workspace. Add commands as each becomes functional.
+- [ ] **03. Prove both Cargo entry points.** Use one `clap` parser and two tiny binaries. Strip Cargo's injected `db` or `mg` argument exactly once, preserve the remaining OS arguments and support direct binary invocation. Install into a scratch root and test help, version, unknown commands, colon syntax and exit codes through real Cargo from outside the workspace. Add commands as each becomes functional.
 
 - [ ] **04. Resolve a project consistently.** Implement `migrater.toml`, named connections, environment overrides, explicit `--config`, `--connection` and `--path`, and parent-directory discovery. Document precedence and anchor relative paths to the selected config. Use one resolver for generation and execution. Reject ambiguous projects and unknown keys. Verify nested directories, missing configuration, spaces in paths and redaction of URLs, passwords and tokens.
 

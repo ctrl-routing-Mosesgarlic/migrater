@@ -15,6 +15,7 @@ default = ["sqlite", "macros"]
 sqlite = ["dep:migrater-sql", "migrater-sql/sqlite"]
 postgres = ["dep:migrater-sql", "migrater-sql/postgres"]
 mysql = ["dep:migrater-sql", "migrater-sql/mysql"]
+mongodb = ["dep:migrater-nosql", "migrater-nosql/mongodb"]
 macros = ["dep:migrater-macros"]
 
 [dependencies]
@@ -22,6 +23,7 @@ migrater-core.workspace = true
 migrater-schema.workspace = true
 migrater-macros = { workspace = true, optional = true }
 migrater-sql = { workspace = true, optional = true }
+migrater-nosql = { workspace = true, optional = true }
 
 [dev-dependencies]
 sqlx = { workspace = true, features = ["sqlite-bundled"] }

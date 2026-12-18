@@ -16,6 +16,12 @@ pub fn driver(config: &ResolvedConfig) -> Result<Box<dyn DynDriver>> {
     }
 }
 
+#[cfg(not(all(
+    feature = "sqlite",
+    feature = "postgres",
+    feature = "mysql",
+    feature = "mongodb"
+)))]
 fn disabled(backend: &str) -> Error {
     Error::Configuration(format!(
         "this build of migrater has no {backend} support; enable the `{backend}` feature (cargo install migrater-cli includes every backend)"
@@ -54,6 +60,12 @@ fn mysql(_: &ResolvedConfig) -> Result<Box<dyn DynDriver>> {
     Err(disabled("mysql"))
 }
 
+#[cfg(feature = "mongodb")]
+fn mongodb(config: &ResolvedConfig) -> Result<Box<dyn DynDriver>> {
+    Ok(Box::new(migrater_nosql::Mongodb::from_config(config)?))
+}
+
+#[cfg(not(feature = "mongodb"))]
 fn mongodb(_: &ResolvedConfig) -> Result<Box<dyn DynDriver>> {
     Err(disabled("mongodb"))
 }

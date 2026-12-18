@@ -13,6 +13,18 @@ refused_guard = 6
 configuration = 7
 read_refused = 8
 
+# What each code means; the generated constants carry these as docs.
+[meaning]
+ok = "Done, including \"nothing to do\"."
+execution_failed = "A step failed and was rolled back or recorded as failed."
+usage = "Bad arguments (clap's own code)."
+refused_plan = "Validation or drift: edited, missing, cycle, out of order, drafts present."
+contention = "Lock or lease not acquired within lock_wait, or history changed by another runner first."
+recovery_required = "An interrupted or ambiguous step must be resolved with `recover`."
+refused_guard = "Destructive command without --confirm, or a forbidden environment."
+configuration = "Missing, ambiguous or invalid configuration; backend feature not compiled in; launcher started inside a runner."
+read_refused = "A read-only command could not read without creating or changing something; nothing was read or written."
+
 # Each failure kind maps to exactly one code (D20, R10).
 [kinds]
 validation = "refused_plan"

@@ -1,0 +1,25 @@
+# Banned markers (Law 1, R1, master prompt section 7) and the exact paths
+# allowed to name them. Patterns are case-sensitive substrings. Adding an
+# exemption needs an ADR.
+format = 1
+
+patterns = [
+  "TODO",
+  "FIXME",
+  "XXX",
+  "todo!(",
+  "unimplemented!(",
+  "unreachable!(",
+  "panic!(\"not implemented",
+  "coming soon",
+  "for now",
+  "will be added",
+  "temporary",
+]
+
+exempt = [
+  "docs/migrater-build-rules.md",
+  "docs/MIGRATER_IMPLEMENTATION_GUIDE.md",
+  "docs/MIGRATER_MASTER_PROMPT.md",
+  ".config/forbid.toml",
+]

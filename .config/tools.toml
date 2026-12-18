@@ -1,0 +1,10 @@
+# Cargo tools used by CI, read from index.crates.io on 2026-12-18 (R5).
+format = 1
+
+[tools]
+cargo-nextest = "0.9.154"
+cargo-deny = "0.22.3"
+cargo-hack = "0.6.48"
+cargo-semver-checks = "0.52.0"
+cargo-llvm-cov = "0.9.4"
+release-plz = "0.5.0"

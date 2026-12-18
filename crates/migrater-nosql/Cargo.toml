@@ -1,0 +1,22 @@
+[package]
+name = "migrater-nosql"
+description = "MongoDB driver for Migrater: lease, journaled document operations"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+include = ["src/**/*.rs", "contracts/**/*", "Cargo.toml", "README.md"]
+
+[lints]
+workspace = true
+
+[features]
+mongodb = ["dep:mongodb", "dep:serde_json"]
+
+[dependencies]
+migrater-core.workspace = true
+migrater-schema.workspace = true
+mongodb = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+tokio = { workspace = true, features = ["time"] }

@@ -14,21 +14,25 @@ migrater-schema = { path = "crates/migrater-schema", version = "0.1.0" }
 migrater-core = { path = "crates/migrater-core", version = "0.1.0" }
 migrater-macros = { path = "crates/migrater-macros", version = "0.1.0" }
 migrater-sql = { path = "crates/migrater-sql", version = "0.1.0", default-features = false }
+migrater-nosql = { path = "crates/migrater-nosql", version = "0.1.0", default-features = false }
 migrater = { path = "crates/migrater", version = "0.1.0", default-features = false }
 assert_cmd = "2.2"
 clap = { version = "4.6", features = ["derive"] }
 jsonschema = { version = "0.66", default-features = false }
+mongodb = { version = "3.11.0", default-features = false, features = ["compat-3-3-0", "bson-3", "rustls-tls", "dns-resolver"] }
 proc-macro-crate = "3.5"
 proc-macro2 = "1"
 predicates = "3.1"
+proptest = "1.12"
 quote = "1"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.11"
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio"] }
 syn = { version = "3", features = ["full"] }
 tempfile = "3"
 thiserror = "2"
+trybuild = "1.0.128"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", default-features = false, features = ["fmt", "std", "ansi"] }

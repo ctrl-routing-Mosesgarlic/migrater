@@ -1,4 +1,4 @@
-# 0009. Bootstrap the contracts within items 01 and 02
+# 0014. Bootstrap the contracts within items 01 and 02
 
 Accepted on 2026-12-18. Applies to R1–R6, R9–R11 and checklist items 01–02.
 

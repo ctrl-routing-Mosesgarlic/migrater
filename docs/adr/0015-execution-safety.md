@@ -1,4 +1,4 @@
-# 0010. Make inspection, dispatch and recovery decisions explicit
+# 0015. Make inspection, dispatch and recovery decisions explicit
 
 Accepted on 2026-12-18. Applies to R1, R8, C1, C3, D1–D5, D7, D9, D15, D17 and M10.
 

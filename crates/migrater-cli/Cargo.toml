@@ -16,7 +16,7 @@ path = "src/bin/cargo_db.rs"
 
 [dependencies]
 clap.workspace = true
-migrater = { workspace = true, features = ["sqlite", "postgres", "mysql"] }
+migrater = { workspace = true, features = ["sqlite", "postgres", "mysql", "mongodb"] }
 serde_json.workspace = true
 tokio = { workspace = true, features = ["signal"] }
 tracing.workspace = true
