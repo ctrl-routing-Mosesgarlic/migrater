@@ -6,6 +6,7 @@ mod commands;
 pub mod exit;
 mod generate;
 mod guard;
+mod launcher;
 mod output;
 mod overrides;
 
@@ -80,6 +81,29 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> ExitCode {
 }
 
 async fn dispatch(context: &Context<'_>, command: &Command) -> migrater::Result<Outcome> {
+    if command.delegated()
+        && let Ok(config) = context.config(false)
+        && config.runner.is_some()
+    {
+        let outcome = launcher::launch(&config, command.name(), &command.arguments())?;
+        if outcome.steps.is_empty() {
+            context.printer.say("Nothing to do.");
+        }
+        for step in &outcome.steps {
+            let duration = step
+                .duration_ms
+                .map_or_else(String::new, |ms| format!(" ({ms} ms)"));
+            context.printer.say(&format!(
+                "  {} {}{duration}",
+                context.printer.state(step.state),
+                step.name
+            ));
+        }
+        for note in &outcome.notes {
+            context.printer.say(note);
+        }
+        return Ok(outcome);
+    }
     match command {
         Command::Init { backend, format } => commands::init::run(context, *backend, *format),
         Command::MakeMigration { name, format } => {

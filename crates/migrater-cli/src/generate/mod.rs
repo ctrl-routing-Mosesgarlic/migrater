@@ -1,6 +1,7 @@
 //! Writes new project files. Every file is created exclusively and every
 //! generated migration or seeder is a draft (R1, R8).
 pub mod clock;
+pub mod registry_file;
 pub mod templates;
 
 use std::io::Write;

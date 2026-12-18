@@ -18,6 +18,7 @@ mod database;
 mod embed;
 pub mod prelude;
 mod register;
+pub mod runner;
 
 pub use backend::driver;
 pub use database::{Database, Inspector};

@@ -4,9 +4,8 @@ mod baseline;
 mod execute;
 mod fresh;
 mod recover;
+mod rollback;
 mod seed;
-
-use std::collections::BTreeSet;
 
 use migrater_schema::Operation;
 
@@ -104,43 +103,7 @@ impl Migrator<Validated> {
         Ok(self.planned(plan, works, None, Vec::new()))
     }
 
-    /// The last `batches` batches, undone in recorded order.
-    pub fn plan_rollback(self, batches: u32) -> Result<Migrator<Planned>> {
-        let plan = plan::rollback(&self.state.ordered, &self.snapshot, batches)?;
-        let works = backward(&plan);
-        Ok(self.planned(plan, works, Some("migrate:rollback"), Vec::new()))
-    }
-
-    /// Every batch down in recorded order, then everything up as batch 1.
-    pub fn plan_refresh(self) -> Result<Migrator<Planned>> {
-        let batches: BTreeSet<i64> = self.snapshot.applied.iter().map(|row| row.batch).collect();
-        let count = u32::try_from(batches.len()).unwrap_or(u32::MAX);
-        let mut works = Vec::new();
-        if count > 0 {
-            let down = plan::rollback(&self.state.ordered, &self.snapshot, count)?;
-            works.extend(backward(&down));
-        }
-        let up = plan::pending(&self.state.ordered, &Snapshot::default(), true)?;
-        works.extend(forward(&up));
-        Ok(self.planned(up, works, Some("migrate:refresh"), Vec::new()))
-    }
-
-    /// Drops the managed objects, clears history and replays everything
-    /// (D17). Reads the inventory and schema without side effects (D1).
-    pub async fn plan_fresh(self) -> Result<Migrator<Planned>> {
-        plan::pending(&self.state.ordered, &self.snapshot, true)?;
-        let inventory = self.driver.read_inventory().await.map_err(Error::Driver)?;
-        let schema = self.driver.read_schema().await.map_err(Error::Driver)?;
-        let reset = fresh::drops(&inventory, &schema)?;
-        let up = plan::pending(&self.state.ordered, &Snapshot::default(), true)?;
-        let mut works = vec![Work::Reset {
-            operations: reset.clone(),
-        }];
-        works.extend(forward(&up));
-        Ok(self.planned(up, works, Some("migrate:fresh"), reset))
-    }
-
-    fn planned(
+    pub(super) fn planned(
         self,
         plan: Plan,
         works: Vec<Work>,
@@ -164,23 +127,12 @@ impl Migrator<Validated> {
     }
 }
 
-fn forward(plan: &Plan) -> Vec<Work> {
+pub(super) fn forward(plan: &Plan) -> Vec<Work> {
     plan.steps
         .iter()
         .map(|step| Work::Step {
             step: step.clone(),
             direction: crate::Direction::Up,
-            batch: plan.batch,
-        })
-        .collect()
-}
-
-fn backward(plan: &Plan) -> Vec<Work> {
-    plan.steps
-        .iter()
-        .map(|step| Work::Step {
-            step: step.clone(),
-            direction: crate::Direction::Down,
             batch: plan.batch,
         })
         .collect()

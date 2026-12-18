@@ -60,6 +60,7 @@ pub enum Output {
 pub enum Format {
     Toml,
     Sql,
+    Rust,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -236,6 +237,83 @@ impl Command {
             Self::Debug => "debug-migrations",
             Self::Seed { .. } => "seed",
         }
+    }
+
+    /// Whether a project with a native runner runs this command there.
+    pub fn delegated(&self) -> bool {
+        !matches!(
+            self,
+            Self::Init { .. }
+                | Self::MakeMigration { .. }
+                | Self::MakeSeeder { .. }
+                | Self::Inspect
+        )
+    }
+
+    /// The command's flags, as the runner protocol passes them.
+    pub fn arguments(&self) -> Vec<String> {
+        let mut args = Vec::new();
+        let mut flag = |on: bool, name: &str| {
+            if on {
+                args.push(name.to_owned());
+            }
+        };
+        match self {
+            Self::Validate { offline } => flag(*offline, "--offline"),
+            Self::Migrate {
+                preview,
+                seed,
+                allow_out_of_order,
+            } => {
+                flag(preview.dry_run, "--dry-run");
+                flag(*seed, "--seed");
+                flag(*allow_out_of_order, "--allow-out-of-order");
+            }
+            Self::Rollback {
+                steps,
+                preview,
+                confirm,
+            } => {
+                flag(preview.dry_run, "--dry-run");
+                flag(confirm.confirm, "--confirm");
+                args.extend(["--steps".to_owned(), steps.to_string()]);
+            }
+            Self::Refresh {
+                seed,
+                preview,
+                confirm,
+            }
+            | Self::Fresh {
+                seed,
+                preview,
+                confirm,
+            } => {
+                flag(*seed, "--seed");
+                flag(preview.dry_run, "--dry-run");
+                flag(confirm.confirm, "--confirm");
+            }
+            Self::Recover { action, confirm } => {
+                flag(action.resume, "--resume");
+                flag(action.mark_applied, "--mark-applied");
+                flag(action.mark_rolled_back, "--mark-rolled-back");
+                flag(confirm.confirm, "--confirm");
+            }
+            Self::Baseline { version, confirm } => {
+                flag(confirm.confirm, "--confirm");
+                args.extend(["--version".to_owned(), version.to_string()]);
+            }
+            Self::Seed {
+                name,
+                rerun,
+                preview,
+            } => {
+                flag(*rerun, "--rerun");
+                flag(preview.dry_run, "--dry-run");
+                args.extend(name.clone());
+            }
+            _ => {}
+        }
+        args
     }
 
     /// Whether the command can only preview.

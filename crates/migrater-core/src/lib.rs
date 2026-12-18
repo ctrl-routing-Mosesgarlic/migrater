@@ -20,6 +20,7 @@ mod report;
 mod secret;
 pub mod seed;
 mod source;
+mod target;
 
 pub use config::{CONFIG_FILE, ExecutionPolicy, MigrationFormat, Overrides, ResolvedConfig};
 pub use context::{CancelToken, RunContext, RunMetadata};
@@ -55,3 +56,4 @@ pub use source::{
     DirectorySource, Source, decode_source, discover_seeders, file_stem, parse_seeder,
     parse_sql_pair, parse_toml, parse_toml_named,
 };
+pub use target::Target;

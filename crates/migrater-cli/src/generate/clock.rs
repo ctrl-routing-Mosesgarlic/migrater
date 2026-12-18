@@ -20,15 +20,16 @@ fn taken(dir: &Path) -> BTreeSet<u64> {
         .collect()
 }
 
-/// The current UTC second, or the next free one after it.
-pub fn next(dir: &Path) -> Result<Version> {
+/// The current UTC second, or the next free one after every version used
+/// in any of `dirs`.
+pub fn next_in(dirs: &[&Path]) -> Result<Version> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|_| Error::Configuration("the system clock is before 1970".into()))?;
     let seconds = i64::try_from(now.as_secs())
         .map_err(|_| Error::Configuration("the system clock is out of range".into()))?;
     let mut version = Version::from_unix(seconds)?;
-    let used = taken(dir);
+    let used: BTreeSet<u64> = dirs.iter().flat_map(|dir| taken(dir)).collect();
     while used.contains(&version.get()) {
         version = version.next_second()?;
     }

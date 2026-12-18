@@ -13,7 +13,11 @@ use crate::{Result, say};
 const ROOT: &str = "target/services";
 
 /// A server name, the variable its URL goes in, and how to start it.
-type Start = (&'static str, &'static str, fn(&Path) -> Result<Option<String>>);
+type Start = (
+    &'static str,
+    &'static str,
+    fn(&Path) -> Result<Option<String>>,
+);
 
 fn free_port() -> Result<u16> {
     Ok(TcpListener::bind("127.0.0.1:0")?.local_addr()?.port())

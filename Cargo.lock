@@ -1486,6 +1486,7 @@ dependencies = [
  "migrater-nosql",
  "migrater-schema",
  "migrater-sql",
+ "serde_json",
  "sqlx",
  "tempfile",
  "tokio",

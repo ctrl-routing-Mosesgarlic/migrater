@@ -1,8 +1,28 @@
 //! `migrate:fresh` drops only what the inventory says Migrater created (D17).
 use migrater_schema::{Identifier, ObjectKind, Operation};
 
+use super::execute::Work;
+use super::{Migrator, Planned, Validated, forward};
 use crate::driver::SchemaSnapshot;
-use crate::{Error, ManagedObject, Result};
+use crate::plan;
+use crate::{Error, ManagedObject, Result, Snapshot};
+
+impl Migrator<Validated> {
+    /// Drops the managed objects, clears history and replays everything
+    /// (D17). Reads the inventory and schema without side effects (D1).
+    pub async fn plan_fresh(self) -> Result<Migrator<Planned>> {
+        plan::pending(&self.state.ordered, &self.snapshot, true)?;
+        let inventory = self.driver.read_inventory().await.map_err(Error::Driver)?;
+        let schema = self.driver.read_schema().await.map_err(Error::Driver)?;
+        let reset = drops(&inventory, &schema)?;
+        let up = plan::pending(&self.state.ordered, &Snapshot::default(), true)?;
+        let mut works = vec![Work::Reset {
+            operations: reset.clone(),
+        }];
+        works.extend(forward(&up));
+        Ok(self.planned(up, works, Some("migrate:fresh"), reset))
+    }
+}
 
 /// The drop operations for a reset, newest objects first. Refuses when the
 /// database holds a table or collection the inventory does not list.

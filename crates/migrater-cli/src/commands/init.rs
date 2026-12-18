@@ -45,7 +45,26 @@ pub fn run(context: &Context<'_>, backend: BackendArg, format: Format) -> Result
             1,
         );
     }
+    if format == Format::Rust {
+        text = text.replacen(
+            "seeders = \"database/seeders\"\n",
+            "seeders = \"database/seeders\"\nmigration_format = \"rust\"         # make:migration writes Rust modules\n",
+            1,
+        );
+        text.push_str(templates::RUNNER_CONFIG);
+    }
     let path = create(&cwd, migrater::CONFIG_FILE, &text)?;
+    if format == Format::Rust {
+        let runner = cwd.join("database/runner");
+        create(&runner, "Cargo.toml", &templates::runner_manifest(backend))?;
+        create(&runner.join("src"), "main.rs", templates::RUNNER_MAIN)?;
+        let migrations = runner.join("src/migrations");
+        create(&migrations, "mod.rs", templates::RUNNER_MODULES)?;
+        create(&migrations, "registry.rs", templates::RUNNER_REGISTRY)?;
+        context
+            .printer
+            .say("Created the native runner in database/runner");
+    }
     for dir in ["database/migrations", "database/seeders"] {
         std::fs::create_dir_all(cwd.join(dir)).map_err(|error| {
             migrater::Error::Configuration(format!("cannot create {dir}: {error}"))

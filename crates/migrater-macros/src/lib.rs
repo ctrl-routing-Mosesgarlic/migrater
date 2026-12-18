@@ -1,6 +1,9 @@
 //! All procedural macros. Expansion only names paths in the `migrater` facade.
+mod facade;
 mod meta;
 mod schema;
+
+use facade::facade;
 
 use proc_macro::TokenStream;
 use syn::{DeriveInput, parse_macro_input};
@@ -31,18 +34,4 @@ pub fn schema(input: TokenStream) -> TokenStream {
     schema::expand(&table)
         .unwrap_or_else(syn::Error::into_compile_error)
         .into()
-}
-
-/// The facade's path in the calling crate, even if the caller renamed it.
-fn facade() -> syn::Result<proc_macro2::TokenStream> {
-    use proc_macro_crate::{FoundCrate, crate_name};
-    match crate_name("migrater") {
-        // `extern crate self as migrater` in the facade makes this resolve.
-        Ok(FoundCrate::Itself) => Ok(quote::quote!(::migrater)),
-        Ok(FoundCrate::Name(name)) => {
-            let name = syn::Ident::new(&name, proc_macro2::Span::call_site());
-            Ok(quote::quote!(::#name))
-        }
-        Err(error) => Err(syn::Error::new(proc_macro2::Span::call_site(), error)),
-    }
 }

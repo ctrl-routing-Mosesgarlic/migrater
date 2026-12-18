@@ -1,9 +1,14 @@
 [package]
 name = "migrater-macros"
+description = "Derive, attribute and schema! macros for Migrater"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["migration", "database", "schema", "sql", "mongodb"]
+categories = ["database", "development-tools"]
 
 [lints]
 workspace = true

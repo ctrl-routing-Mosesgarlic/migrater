@@ -53,6 +53,8 @@ pub enum MigrationFormat {
     #[default]
     Toml,
     Sql,
+    /// Native Rust modules in the project's runner crate.
+    Rust,
 }
 
 /// Where the connection URL comes from. It is read only when a connection

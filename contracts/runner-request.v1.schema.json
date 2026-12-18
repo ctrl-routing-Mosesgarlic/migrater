@@ -7,6 +7,7 @@
   "properties": {
     "protocol": {"const": 1},
     "command": {"type": "string", "pattern": "^[a-z][a-z:-]*$"},
-    "connection": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,62}$"}
+    "connection": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,62}$"},
+    "arguments": {"type": "array", "items": {"type": "string", "pattern": "^(--[a-z][a-z-]*|[A-Za-z0-9_.:-]+)$"}}
   }
 }

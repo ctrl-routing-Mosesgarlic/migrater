@@ -168,9 +168,10 @@ impl Discovered {
         let migration_format = match file.migration_format.as_deref() {
             None | Some("toml") => super::MigrationFormat::Toml,
             Some("sql") => super::MigrationFormat::Sql,
+            Some("rust") => super::MigrationFormat::Rust,
             Some(other) => {
                 return Err(at(format!(
-                    "`migration_format = \"{other}\"`; expected toml or sql"
+                    "`migration_format = \"{other}\"`; expected toml, sql or rust"
                 )));
             }
         };

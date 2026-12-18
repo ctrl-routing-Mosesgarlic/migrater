@@ -12,8 +12,8 @@ pub struct RunMetadata {
     pub run_id: RunId,
     pub tool_version: &'static str,
     pub started_at: SystemTime,
-    /// The redacted target (R8).
-    pub target: String,
+    /// The redacted target (R8); `None` for a run built without configuration.
+    pub target: Option<crate::Target>,
 }
 
 impl Default for RunMetadata {
@@ -22,7 +22,7 @@ impl Default for RunMetadata {
             run_id: RunId::generate(),
             tool_version: env!("CARGO_PKG_VERSION"),
             started_at: SystemTime::now(),
-            target: String::new(),
+            target: None,
         }
     }
 }
@@ -69,7 +69,7 @@ impl RunContext {
     pub fn new(config: Arc<ResolvedConfig>) -> Self {
         let policy = ExecutionPolicy::from_config(&config);
         let metadata = RunMetadata {
-            target: config.connection.redacted().to_string(),
+            target: Some(crate::Target::of(&config)),
             ..RunMetadata::default()
         };
         Self {
