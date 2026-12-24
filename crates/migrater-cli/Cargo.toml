@@ -31,4 +31,6 @@ jsonschema.workspace = true
 predicates.workspace = true
 tempfile.workspace = true
 serde.workspace = true
+sqlx = { workspace = true, features = ["sqlite"] }
+tokio.workspace = true
 toml.workspace = true

@@ -153,6 +153,8 @@ pub enum Command {
         confirm: Confirm,
     },
     /// Record an existing database as migrated up to a version, after checking it.
+    // `--version` here is the migration version (§11.1), not the tool's.
+    #[command(disable_version_flag = true)]
     Baseline {
         #[arg(long)]
         version: u64,
@@ -373,6 +375,24 @@ mod tests {
         assert!(
             parse(["cargo-db", "recover", "--resume", "--mark-applied"].map(OsString::from))
                 .is_err()
+        );
+    }
+
+    #[test]
+    fn baseline_version_is_the_migration_version() {
+        let baseline =
+            parse(["cargo-db", "baseline", "--version", "20261217000100"].map(OsString::from))
+                .unwrap();
+        assert!(matches!(
+            baseline.command,
+            Command::Baseline {
+                version: 20_261_217_000_100,
+                ..
+            }
+        ));
+        assert!(
+            parse(["cargo-db", "--version"].map(OsString::from)).is_err(),
+            "clap exits for the tool version"
         );
     }
 }

@@ -354,3 +354,234 @@ fn command_cases() {
         );
     }
 }
+
+/// A project with the users migration applied, plus an independent
+/// connection to its database.
+async fn applied() -> (tempfile::TempDir, sqlx::SqliteConnection) {
+    use sqlx::ConnectOptions;
+    let dir = tempfile::tempdir().unwrap();
+    db(dir.path()).arg("init").assert().success();
+    std::fs::write(
+        dir.path()
+            .join("database/migrations/20261217000100_create_users.toml"),
+        USERS,
+    )
+    .unwrap();
+    db(dir.path()).arg("migrate").assert().success();
+    let conn = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(dir.path().join("var/dev.db"))
+        .connect()
+        .await
+        .unwrap();
+    (dir, conn)
+}
+
+#[tokio::test]
+async fn each_exit_code_comes_from_its_failure() {
+    use sqlx::Connection;
+    // Contention (4): a live lease held by another run.
+    let (dir, mut conn) = applied().await;
+    sqlx::raw_sql("INSERT INTO _migrater_lock (project, owner, token, expires_at) VALUES ((SELECT project FROM _migrater_history LIMIT 1), 'other', 1, '2999-01-01T00:00:00.000Z')")
+        .execute(&mut conn).await.unwrap();
+    std::fs::write(
+        dir.path()
+            .join("database/migrations/20261217000200_create_posts.toml"),
+        USERS
+            .replace("20261217000100", "20261217000200")
+            .replace("create_users", "create_posts")
+            .replace("\"users\"", "\"posts\""),
+    )
+    .unwrap();
+    db(dir.path())
+        .args(["migrate", "--lock-wait", "300ms"])
+        .assert()
+        .code(4)
+        .stderr(predicate::str::contains("lock"));
+    sqlx::raw_sql("DELETE FROM _migrater_lock")
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    // Recovery required (5): an intent with no outcome.
+    sqlx::raw_sql("INSERT INTO _migrater_journal (run_id, project, version, direction, step, phase, at) VALUES ('crashed', (SELECT project FROM _migrater_history LIMIT 1), 20261217000200, 'up', 2, 'intent', '2026-12-18T00:00:00Z')")
+        .execute(&mut conn).await.unwrap();
+    conn.close().await.unwrap();
+    db(dir.path())
+        .arg("migrate")
+        .assert()
+        .code(5)
+        .stderr(predicate::str::contains("cargo db recover"));
+    let status = report(db(dir.path()).arg("migrate:status"), 0);
+    assert_eq!(status["steps"][1]["state"], "interrupted");
+    db(dir.path()).arg("recover").assert().code(5);
+    db(dir.path())
+        .args(["recover", "--mark-rolled-back", "--confirm"])
+        .assert()
+        .success();
+    db(dir.path()).arg("migrate").assert().success();
+}
+
+#[tokio::test]
+async fn a_read_that_would_create_files_is_refused_with_exit_8() {
+    use sqlx::{ConnectOptions, Connection};
+    let dir = tempfile::tempdir().unwrap();
+    db(dir.path()).arg("init").assert().success();
+    std::fs::create_dir_all(dir.path().join("var")).unwrap();
+    let options = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(dir.path().join("var/dev.db"))
+        .create_if_missing(true)
+        .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal);
+    options.connect().await.unwrap().close().await.unwrap();
+    std::fs::write(dir.path().join("var/dev.db-wal"), b"").unwrap();
+    let before = std::fs::read(dir.path().join("var/dev.db")).unwrap();
+    report(db(dir.path()).arg("migrate:status"), 8);
+    assert_eq!(
+        std::fs::read(dir.path().join("var/dev.db")).unwrap(),
+        before
+    );
+    assert!(
+        !dir.path().join("var/dev.db-shm").exists(),
+        "nothing was created"
+    );
+}
+
+#[tokio::test]
+async fn read_only_files_stay_untouched_and_edits_are_refused() {
+    use sqlx::Connection;
+    let (dir, conn) = applied().await;
+    conn.close().await.unwrap();
+    let file = dir.path().join("var/dev.db");
+    let mut permissions = std::fs::metadata(&file).unwrap().permissions();
+    permissions.set_readonly(true);
+    std::fs::set_permissions(&file, permissions).unwrap();
+    let before = std::fs::read(&file).unwrap();
+    db(dir.path()).arg("migrate:status").assert().success();
+    db(dir.path()).arg("schema:inspect").assert().success();
+    assert_eq!(std::fs::read(&file).unwrap(), before);
+    let path = dir
+        .path()
+        .join("database/migrations/20261217000100_create_users.toml");
+    std::fs::write(
+        &path,
+        USERS.replace(
+            "\"id\" }",
+            "\"id\" }, { name = \"extra\", type = \"text\" }",
+        ),
+    )
+    .unwrap();
+    let status = report(db(dir.path()).arg("migrate:status"), 0);
+    assert_eq!(status["steps"][0]["state"], "changed");
+    db(dir.path()).arg("migrate:validate").assert().code(3);
+    db(dir.path())
+        .arg("migrate")
+        .assert()
+        .code(3)
+        .stderr(predicate::str::contains("edited"));
+}
+
+#[test]
+fn a_seed_failure_after_migrations_keeps_the_migrations() {
+    let dir = tempfile::tempdir().unwrap();
+    db(dir.path()).arg("init").assert().success();
+    std::fs::write(
+        dir.path()
+            .join("database/migrations/20261217000100_create_users.toml"),
+        USERS,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("database/seeders/ghosts.toml"),
+        "format = 1\nname = \"ghosts\"\ntable = \"ghosts\"\nrows = [{ id = 1 }]\n",
+    )
+    .unwrap();
+    db(dir.path())
+        .args(["migrate", "--seed"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("ghosts"));
+    let status = report(db(dir.path()).arg("migrate:status"), 0);
+    assert_eq!(
+        status["steps"][0]["state"], "applied",
+        "the migrations committed before the seeders ran"
+    );
+    std::fs::write(dir.path().join("database/seeders/needs.toml"), "format = 1\nname = \"needs\"\ntable = \"users\"\ndepends_on = [\"missing\"]\nrows = [{ id = 1 }]\n").unwrap();
+    db(dir.path())
+        .args(["seed", "needs"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("missing"));
+}
+
+#[tokio::test]
+async fn baseline_adopts_only_what_it_verified() {
+    use sqlx::{ConnectOptions, Connection};
+    let dir = tempfile::tempdir().unwrap();
+    db(dir.path()).arg("init").assert().success();
+    std::fs::write(
+        dir.path()
+            .join("database/migrations/20261217000100_create_users.toml"),
+        USERS,
+    )
+    .unwrap();
+    std::fs::create_dir_all(dir.path().join("var")).unwrap();
+    let mut conn = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(dir.path().join("var/dev.db"))
+        .create_if_missing(true)
+        .connect()
+        .await
+        .unwrap();
+    sqlx::raw_sql("CREATE TABLE legacy (id INTEGER)")
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    db(dir.path())
+        .args(["baseline", "--version", "20261217000100", "--confirm"])
+        .assert()
+        .code(3)
+        .stderr(predicate::str::contains("users is missing"));
+    sqlx::raw_sql("CREATE TABLE users (id INTEGER PRIMARY KEY, kept TEXT); INSERT INTO users (kept) VALUES ('row')").execute(&mut conn).await.unwrap();
+    db(dir.path())
+        .args(["baseline", "--version", "20261217000100"])
+        .assert()
+        .code(6);
+    db(dir.path())
+        .args(["baseline", "--version", "20261217000100", "--confirm"])
+        .assert()
+        .success();
+    let kept: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users")
+        .fetch_one(&mut conn)
+        .await
+        .unwrap();
+    assert_eq!(kept, 1, "baseline preserves rows");
+    conn.close().await.unwrap();
+    let status = report(db(dir.path()).arg("migrate:status"), 0);
+    assert_eq!(status["steps"][0]["state"], "applied");
+    db(dir.path())
+        .args(["baseline", "--version", "20261217000100", "--confirm"])
+        .assert()
+        .code(3)
+        .stderr(predicate::str::contains("history is not empty"));
+}
+
+#[test]
+fn every_failure_kind_maps_to_its_contract_code() {
+    let contract: toml::Value = toml::from_str(
+        &std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../contracts/exit-codes.toml"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    for kind in migrater::FailureKind::ALL {
+        let debug = format!("{kind:?}");
+        let mut snake = String::new();
+        for (i, c) in debug.chars().enumerate() {
+            if c.is_uppercase() && i > 0 {
+                snake.push('_');
+            }
+            snake.push(c.to_ascii_lowercase());
+        }
+        let name = contract["kinds"][&snake].as_str().unwrap();
+        let code = contract["codes"][name].as_integer().unwrap();
+        assert_eq!(i64::from(migrater_cli::exit::code(kind)), code, "{kind:?}");
+    }
+}

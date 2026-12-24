@@ -599,9 +599,12 @@ struct Abort;
 
 impl MigrationObserver for Abort {
     fn event(&self, event: &Event<'_>) {
-        if matches!(event, Event::StatementFinished { .. })
-            && crash::FaultPoint::current() == Some(crash::FaultPoint::AfterStatement)
-        {
+        let point = crash::FaultPoint::current();
+        let before = matches!(event, Event::StatementStarted { .. })
+            && point == Some(crash::FaultPoint::BeforeStatement);
+        let after = matches!(event, Event::StatementFinished { .. })
+            && point == Some(crash::FaultPoint::AfterStatement);
+        if before || after {
             crash::now();
         }
     }
@@ -657,6 +660,16 @@ fn exit_without_crashing() {
 // D9: a statement whose outcome was never written blocks every write
 // until `recover`, which resumes from what the schema shows.
 async fn an_interrupted_statement_blocks_until_recover(fixture: Fixture) {
+    interrupted(fixture, crash::FaultPoint::AfterStatement).await;
+}
+
+// D9 with the process killed after the intent row, before the statement:
+// recover sees the effect absent and runs the statement.
+async fn a_crash_before_the_statement_is_resumed(fixture: Fixture) {
+    interrupted(fixture, crash::FaultPoint::BeforeStatement).await;
+}
+
+async fn interrupted(fixture: Fixture, point: crash::FaultPoint) {
     let status = std::process::Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
@@ -665,7 +678,7 @@ async fn an_interrupted_statement_blocks_until_recover(fixture: Fixture) {
             "--test-threads",
             "1",
         ])
-        .env(crash::VARIABLE, crash::FaultPoint::AfterStatement.as_str())
+        .env(crash::VARIABLE, point.as_str())
         .env(
             "MIGRATER_TEST_CRASH_TARGET",
             format!("{}|{}|{}", fixture.backend, fixture.project, fixture.url),
@@ -704,6 +717,236 @@ async fn an_interrupted_statement_blocks_until_recover(fixture: Fixture) {
     );
 }
 
+/// Cancels the run as soon as its first step starts.
+struct CancelOnStart(migrater::CancelToken);
+
+impl MigrationObserver for CancelOnStart {
+    fn event(&self, event: &Event<'_>) {
+        if matches!(event, Event::StepStarted { .. }) {
+            self.0.cancel();
+        }
+    }
+}
+
+// D20, items 12 and 15: a cancel stops at the next safe point; nothing of a
+// transactional step remains, and the lock is free immediately.
+async fn cancellation_stops_at_a_safe_point_and_frees_the_lock(fixture: Fixture) {
+    let migrations = vec![
+        create(&fixture, 20_260_101_000_001, "users"),
+        create(&fixture, 20_260_101_000_002, "posts"),
+    ];
+    let cancel = migrater::CancelToken::default();
+    let observer = Arc::new(CancelOnStart(cancel.clone()));
+    let database = fixture.database().await.with_context(move |mut context| {
+        context.cancel = cancel;
+        context.with_observer(observer)
+    });
+    let error = database
+        .migrator(registry(migrations.clone()))
+        .await
+        .unwrap()
+        .validate()
+        .unwrap()
+        .plan()
+        .unwrap()
+        .execute()
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, Error::Cancelled | Error::Partial { .. }),
+        "{error}"
+    );
+    if fixture.backend == Backend::Sqlite || fixture.backend == Backend::Postgres {
+        assert!(
+            fixture.user_objects().await.is_empty(),
+            "a cancelled transaction leaves nothing"
+        );
+    }
+    let started = std::time::Instant::now();
+    let rows = fixture
+        .database()
+        .await
+        .status(&registry(migrations.clone()))
+        .await
+        .unwrap();
+    if rows.iter().all(|row| row.state == MigrationState::Pending) {
+        migrate(&fixture, migrations).await.unwrap();
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "the lock was free"
+        );
+    } else {
+        assert!(
+            rows.iter().any(|row| row.state == MigrationState::Failed
+                || row.state == MigrationState::Interrupted),
+            "{rows:?}"
+        );
+    }
+}
+
+// D18, item 16: three batches, the last two undone in recorded order; a
+// down side that fails changes nothing.
+async fn rollback_spans_batches_and_a_failing_down_changes_nothing(fixture: Fixture) {
+    let a = create(&fixture, 20_260_101_000_001, "a_table");
+    let b = create(&fixture, 20_260_101_000_002, "b_table");
+    let c = create(&fixture, 20_260_101_000_003, "c_table");
+    migrate(&fixture, vec![a.clone()]).await.unwrap();
+    migrate(&fixture, vec![a.clone(), b.clone()]).await.unwrap();
+    migrate(&fixture, vec![a.clone(), b.clone(), c.clone()])
+        .await
+        .unwrap();
+    let all = || registry(vec![a.clone(), b.clone(), c.clone()]);
+    let database = fixture.database().await;
+    let too_many = database
+        .migrator(all())
+        .await
+        .unwrap()
+        .validate()
+        .unwrap()
+        .plan_rollback(4);
+    assert!(matches!(
+        too_many,
+        Err(Error::TooManySteps {
+            requested: 4,
+            available: 3
+        })
+    ));
+    let report = database
+        .migrator(all())
+        .await
+        .unwrap()
+        .validate()
+        .unwrap()
+        .plan_rollback(2)
+        .unwrap()
+        .execute()
+        .await
+        .unwrap();
+    let names: Vec<&str> = report.steps.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["c_table", "b_table"]);
+    assert_eq!(fixture.user_objects().await, ["a_table"]);
+    if fixture.sql() {
+        // Applied with this down side, so the checksum matches; it fails.
+        let mut failing = create(&fixture, 20_260_101_000_004, "d_table");
+        failing
+            .down
+            .insert(0, Operation::raw_sql("DELETE FROM nowhere"));
+        migrate(&fixture, vec![a.clone(), failing.clone()])
+            .await
+            .unwrap();
+        let error = database
+            .migrator(registry(vec![a.clone(), failing]))
+            .await
+            .unwrap()
+            .validate()
+            .unwrap()
+            .plan_rollback(1)
+            .unwrap()
+            .execute()
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(
+                error.kind(),
+                FailureKind::TransactionAborted | FailureKind::StepFailed
+            ),
+            "{error}"
+        );
+        assert!(
+            fixture.user_objects().await.contains(&"d_table".to_owned()),
+            "the failed down left d_table in place"
+        );
+    }
+}
+
+// D17, item 17: a fresh whose replay fails leaves the data as it was,
+// where the backend can run the reset in one transaction (SQLite).
+#[tokio::test]
+async fn sqlite_a_failed_fresh_keeps_the_data() {
+    let fixture = fixture(Backend::Sqlite, "sqlite").await.unwrap();
+    let users = create(&fixture, 20_260_101_000_001, "users");
+    migrate(&fixture, vec![users.clone()]).await.unwrap();
+    fixture
+        .execute("INSERT INTO users (id) VALUES (41), (42)")
+        .await;
+    let mut replay = users.clone();
+    replay
+        .up
+        .push(Operation::raw_sql("INSERT INTO nowhere VALUES (1)"));
+    // The edited definition is refused before any write...
+    let database = fixture.database().await;
+    let edited = database
+        .migrator(registry(vec![replay]))
+        .await
+        .unwrap()
+        .validate()
+        .unwrap()
+        .plan_fresh()
+        .await;
+    assert!(matches!(edited, Err(Error::Edited(_))));
+    // ...and a replay that fails rolls the whole reset back.
+    let broken = broken(&fixture, 20_260_101_000_002);
+    let error = database
+        .migrator(registry(vec![users, broken]))
+        .await
+        .unwrap()
+        .validate()
+        .unwrap()
+        .plan_fresh()
+        .await
+        .unwrap()
+        .execute()
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind(), FailureKind::TransactionAborted, "{error}");
+    let mut conn = sqlx::SqliteConnection::connect(&format!("sqlite://{}", fixture.url))
+        .await
+        .unwrap();
+    let kept: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users")
+        .fetch_one(&mut conn)
+        .await
+        .unwrap();
+    conn.close().await.unwrap();
+    assert_eq!(kept, 2, "the reset was rolled back with the failed replay");
+    assert_eq!(fixture.history().await, 1);
+}
+
+// Item 21: SQL operations and required transactions are refused on
+// MongoDB at validation, before any write.
+#[tokio::test]
+async fn mongodb_refuses_sql_and_required_transactions_before_writing() {
+    let Some(fixture) = fixture(Backend::Mongodb, "mongodb").await else {
+        return;
+    };
+    let sql = FileMigration {
+        meta: migrater::MigrationMeta::new(
+            Version::new(20_260_101_000_001).unwrap(),
+            "sql_on_mongo",
+        ),
+        up: vec![Operation::raw_sql("CREATE TABLE t (id INT)")],
+        down: vec![Operation::raw_sql("DROP TABLE t")],
+    };
+    let error = migrate(&fixture, vec![sql]).await.unwrap_err();
+    assert!(
+        matches!(
+            error,
+            Error::Unsupported {
+                backend: Backend::Mongodb,
+                ..
+            }
+        ),
+        "{error}"
+    );
+    let mut required = create(&fixture, 20_260_101_000_002, "users");
+    required.meta.transaction = TransactionMode::Required;
+    let error = migrate(&fixture, vec![required]).await.unwrap_err();
+    assert!(
+        matches!(error, Error::TransactionRequired { .. }),
+        "{error}"
+    );
+    assert!(fixture.objects().await.is_empty(), "nothing was written");
+}
+
 macro_rules! suite {
     ($module:ident, $backend:expr, $service:literal) => {
         mod $module {
@@ -728,6 +971,9 @@ macro_rules! suite {
             case!(rollback_refuses_unsafe_plans);
             case!(failures_are_classified);
             case!(an_interrupted_statement_blocks_until_recover);
+            case!(a_crash_before_the_statement_is_resumed);
+            case!(cancellation_stops_at_a_safe_point_and_frees_the_lock);
+            case!(rollback_spans_batches_and_a_failing_down_changes_nothing);
         }
     };
 }
