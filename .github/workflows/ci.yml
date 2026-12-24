@@ -40,3 +40,10 @@ jobs:
           done
       - name: The native-runner example, with the facade renamed
         run: (cd examples/native-runner && ../../target/debug/cargo-db migrate && ../../target/debug/cargo-db migrate:status)
+      - name: A prebuilt runner named by path
+        run: |
+          cargo build --locked -p native-runner
+          cd examples/native-runner
+          sed 's|command = .*|command = ["../../target/debug/native-runner"]|' migrater.toml > prebuilt.toml
+          ../../target/debug/cargo-db --config prebuilt.toml migrate:fresh --confirm
+          ../../target/debug/cargo-db --config prebuilt.toml migrate:status --output json

@@ -5,7 +5,6 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-repository.workspace = true
 readme = "README.md"
 keywords = ["migration", "database", "schema", "sql", "mongodb"]
 categories = ["database", "development-tools"]
@@ -23,5 +22,6 @@ quote.workspace = true
 syn.workspace = true
 
 [dev-dependencies]
-migrater = { workspace = true, features = ["sqlite", "macros"] }
+# Path only, no version: Cargo drops it from the published manifest (ADR 0020).
+migrater = { path = "../migrater", features = ["sqlite", "macros"] }
 trybuild.workspace = true
