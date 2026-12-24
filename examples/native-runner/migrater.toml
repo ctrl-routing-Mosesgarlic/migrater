@@ -1,0 +1,14 @@
+format = 1
+project = "native_runner"
+default_connection = "local"
+migrations = "database/migrations"
+migration_format = "rust"
+
+[runner]
+command = ["cargo", "run", "--quiet", "-p", "native-runner", "--"]
+
+[connections.local]
+backend = "sqlite"
+path = "var/dev.db"
+environment = "development"
+allow_destructive = true

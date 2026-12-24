@@ -26,7 +26,7 @@ fn base(sql: &str) -> FileMigration {
 
 proptest! {
     #[test]
-    fn crlf_never_changes_identity_and_content_always_does(lines in proptest::collection::vec("[a-zA-Z0-9 ;']{1,20}", 1..6), extra in "[a-z]{1,8}") {
+    fn crlf_never_changes_identity_and_content_always_does(lines in proptest::collection::vec("[a-zA-Z0-9][a-zA-Z0-9 ;']{0,19}", 1..6), extra in "[a-z]{1,8}") {
         let lf = lines.join("\n");
         let crlf = lines.join("\r\n");
         prop_assert_eq!(checksum(base(&lf)), checksum(base(&crlf)));

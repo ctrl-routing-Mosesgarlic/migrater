@@ -1,0 +1,15 @@
+[package]
+name = "actix-app"
+description = "An actix-web service that migrates on start-up"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+actix-web = { version = "4.24.2", default-features = false, features = ["macros"] }
+migrater = { path = "../../crates/migrater", default-features = false, features = ["macros", "sqlite"] }

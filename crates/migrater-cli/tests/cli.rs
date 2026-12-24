@@ -207,6 +207,41 @@ fn the_developer_contract_runs_on_sqlite() {
 }
 
 #[test]
+fn two_migrations_made_in_one_second_get_distinct_versions() {
+    let dir = tempfile::tempdir().unwrap();
+    db(dir.path()).arg("init").assert().success();
+    db(dir.path())
+        .args(["make:migration", "first"])
+        .assert()
+        .success();
+    db(dir.path())
+        .args(["make:migration", "second"])
+        .assert()
+        .success();
+    let mut versions: Vec<String> = std::fs::read_dir(dir.path().join("database/migrations"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy()[..14].to_owned())
+        .collect();
+    versions.sort();
+    versions.dedup();
+    assert_eq!(versions.len(), 2, "a collision bumps one second");
+    let status = report(db(dir.path()).arg("migrate:status"), 0);
+    assert_eq!(
+        status["steps"].as_array().unwrap().len(),
+        2,
+        "each draft loads once"
+    );
+    db(dir.path())
+        .args(["make:migration", "first"])
+        .assert()
+        .success();
+    db(dir.path())
+        .args(["make:migration", "../escape"])
+        .assert()
+        .code(3);
+}
+
+#[test]
 fn a_planted_password_appears_in_no_output() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
@@ -271,7 +306,51 @@ fn a_launcher_inside_a_runner_refuses() {
         .stderr(predicate::str::contains("cannot start the runner"));
 }
 
+/// One `tests/cmd/*.toml` case: arguments, exit code, exact stdout and stderr.
+#[derive(serde::Deserialize)]
+struct Case {
+    bin: Bin,
+    args: Vec<String>,
+    status: Status,
+    stdout: String,
+    stderr: String,
+}
+
+#[derive(serde::Deserialize)]
+struct Bin {
+    name: String,
+}
+
+#[derive(serde::Deserialize)]
+struct Status {
+    code: i32,
+}
+
 #[test]
-fn trycmd_cases() {
-    trycmd::TestCases::new().case("tests/cmd/*.toml");
+fn command_cases() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cmd");
+    let mut paths: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    paths.sort();
+    assert!(!paths.is_empty());
+    let cwd = tempfile::tempdir().unwrap();
+    for path in paths {
+        let case: Case = toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(case.bin.name, "cargo-db");
+        let output = db(cwd.path()).args(&case.args).output().unwrap();
+        let shown = path.display();
+        assert_eq!(output.status.code(), Some(case.status.code), "{shown}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            case.stdout.trim_start_matches('\n'),
+            "{shown}: stdout"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr),
+            case.stderr.trim_start_matches('\n'),
+            "{shown}: stderr"
+        );
+    }
 }

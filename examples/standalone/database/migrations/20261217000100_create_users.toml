@@ -1,0 +1,17 @@
+format = 1
+version = 20261217000100
+name = "create_users"
+
+[[up]]
+op = "create_table"
+table = "users"
+columns = [
+  { name = "id", type = "id" },
+  { name = "email", type = "string", unique = true, required = true },
+  { name = "active", type = "boolean", default = true },
+]
+timestamps = true
+
+[[down]]
+op = "drop_table"
+table = "users"

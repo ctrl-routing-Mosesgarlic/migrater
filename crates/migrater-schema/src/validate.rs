@@ -258,3 +258,113 @@ fn non_empty(columns: &[Identifier], what: &'static str) -> Result {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::{DefaultValue, ForeignKeyAction, Schema, SchemaError};
+
+    fn rejected(define: impl FnOnce(&mut crate::TableBuilder)) -> bool {
+        Schema::table("t", |t| {
+            t.integer("x");
+            define(t);
+        })
+        .is_err()
+    }
+
+    #[test]
+    fn every_incompatible_pair_is_rejected() {
+        assert!(
+            rejected(|t| {
+                t.string("a").auto_increment();
+            }),
+            "auto_increment on a string"
+        );
+        assert!(
+            rejected(|t| {
+                t.big_integer("a").auto_increment();
+            }),
+            "auto_increment without primary"
+        );
+        assert!(
+            rejected(|t| {
+                t.big_integer("a").primary().auto_increment().default(1);
+            }),
+            "auto_increment with a default"
+        );
+        assert!(
+            rejected(|t| {
+                t.big_integer("a")
+                    .primary()
+                    .auto_increment()
+                    .references("u", "id");
+            }),
+            "auto_increment with a reference"
+        );
+        assert!(
+            rejected(|t| {
+                t.big_integer("a").primary().unique();
+            }),
+            "primary and unique"
+        );
+        assert!(
+            rejected(|t| {
+                t.boolean("a").default(3);
+            }),
+            "an integer default on a boolean"
+        );
+        assert!(
+            rejected(|t| {
+                t.string_len("a", 2).default("abc");
+            }),
+            "a default longer than the bound"
+        );
+        assert!(
+            rejected(|t| {
+                t.timestamp("a").default(true);
+            }),
+            "a boolean default on a timestamp"
+        );
+        assert!(
+            rejected(|t| {
+                t.big_integer("a")
+                    .not_null()
+                    .references("u", "id")
+                    .on_delete(ForeignKeyAction::SetNull);
+            }),
+            "set_null on a required column"
+        );
+        assert!(
+            rejected(|t| {
+                t.decimal("a", 2, 3);
+            }),
+            "scale above precision"
+        );
+        assert!(
+            rejected(|t| {
+                t.integer("a").primary();
+                t.integer("b").primary();
+            }),
+            "two primary columns"
+        );
+        assert!(!rejected(|t| {
+            t.timestamp("a").default(DefaultValue::CurrentTimestamp);
+        }));
+    }
+
+    #[test]
+    fn const_and_runtime_bounds_build_the_same_operation() {
+        let fixed = Schema::table("t", |t| {
+            t.varchar::<80>("a").not_null();
+        });
+        let dynamic = Schema::table("t", |t| {
+            t.string_len("a", 80).not_null();
+        });
+        assert_eq!(fixed, dynamic);
+        assert!(matches!(
+            Schema::table("t", |t| {
+                t.string_len("a", 0);
+            }),
+            Err(SchemaError::InvalidLength(0))
+        ));
+    }
+}

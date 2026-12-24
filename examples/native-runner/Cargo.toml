@@ -1,0 +1,15 @@
+[package]
+name = "native-runner"
+description = "Native Rust migrations in a project-local runner, with the facade renamed"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+# Renamed on purpose: the macros still find the facade (M4).
+mig = { package = "migrater", path = "../../crates/migrater", default-features = false, features = ["macros", "sqlite"] }

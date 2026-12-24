@@ -1,3 +1,4 @@
+#![cfg(all(feature = "sqlite", feature = "macros"))]
 #![allow(
     clippy::unwrap_used,
     reason = "test helpers are outside #[test] functions"

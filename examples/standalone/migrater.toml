@@ -1,0 +1,11 @@
+format = 1
+project = "standalone"
+default_connection = "local"
+migrations = "database/migrations"
+seeders = "database/seeders"
+
+[connections.local]
+backend = "sqlite"
+path = "var/dev.db"
+environment = "development"
+allow_destructive = true

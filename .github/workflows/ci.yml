@@ -32,3 +32,11 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
       - run: cargo build --workspace --examples --locked
+      - name: Native and mixed fixture projects through cargo db
+        run: |
+          cargo build --locked -p migrater-cli
+          for project in native mixed; do
+            (cd fixtures/projects/$project && ../../../target/debug/cargo-db migrate && ../../../target/debug/cargo-db migrate:status)
+          done
+      - name: The native-runner example, with the facade renamed
+        run: (cd examples/native-runner && ../../target/debug/cargo-db migrate && ../../target/debug/cargo-db migrate:status)
