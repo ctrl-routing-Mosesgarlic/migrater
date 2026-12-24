@@ -24,27 +24,27 @@ The [ordered checklist](../MIGRATER_IMPLEMENTATION_GUIDE.md#15-ordered-build-che
 | 09 | Reproducible identity | in-progress | cargo test -p migrater-core --test checksum | checksum (3, proptest); needs the same checksum on Linux, macOS and Windows CI |
 | 10 | Deterministic planning | done | R11 gate @ 5143cdf | tests/planning.rs (7, proptest) |
 | 11 | Typestate | done | R11 gate @ 5143cdf | ui/fail: execute_before_plan, plan_runs_once, forged_state |
-| 12 | Asynchronous driver boundary | in-progress | ui/fail/tx_outlives_session (E0597); every driver behind generic and dyn traits | tx_outlives_session, services suite; needs a cancellation test that leaves no lock |
+| 12 | Asynchronous driver boundary | done | R11 gate @ a5e995a | ui/fail/tx_outlives_session, services::*::cancellation_stops_at_a_safe_point_and_frees_the_lock |
 | 13 | SQLite and bookkeeping | done | R11 gate @ 5143cdf | migrater-sql tests/sqlite.rs (4), services sqlite suite |
-| 14 | Read-only CLI workflows | in-progress | services::*::reads_create_nothing; cli developer contract | reads_create_nothing (5 backends), D1 read table; needs read-only-file and edited-file CLI cases |
-| 15 | Atomic apply | in-progress | services::*::competing_runners_apply_once, the_lock_is_free_after_a_failure | services (5 backends); needs a mid-run cancel test |
-| 16 | Rollback and refresh | in-progress | services::*::rollback_refuses_unsafe_plans; planning tests | rollback cases; needs three-batch --steps 2 and a failing down |
-| 17 | Guarded fresh | in-progress | services::*::fresh_drops_only_managed_objects; cli guard exits | fresh cases, cli exit 6; needs a failed transactional fresh that restores data |
-| 18 | Recoverable non-transactional execution | in-progress | services::*::an_interrupted_statement_blocks_until_recover (crash by abort) | crash injection on 5 backends; needs crash points before the statement and around journal writes |
+| 14 | Read-only CLI workflows | done | R11 gate @ a5e995a | cli: read_only_files_stay_untouched_and_edits_are_refused, a_read_that_would_create_files_is_refused_with_exit_8; services reads_create_nothing |
+| 15 | Atomic apply | done | R11 gate @ a5e995a | services: competing_runners_apply_once, cancellation case, the_lock_is_free_after_a_failure |
+| 16 | Rollback and refresh | done | R11 gate @ a5e995a | services::*::rollback_spans_batches_and_a_failing_down_changes_nothing, rollback_refuses_unsafe_plans |
+| 17 | Guarded fresh | done | R11 gate @ a5e995a | services: sqlite_a_failed_fresh_keeps_the_data, fresh_drops_only_managed_objects; cli guard exits |
+| 18 | Recoverable non-transactional execution | done | R11 gate @ a5e995a | services::*: an_interrupted_statement_blocks_until_recover, a_crash_before_the_statement_is_resumed |
 | 19 | PostgreSQL | in-progress | services suite + tests/postgres.rs on PostgreSQL 17.11 (15, 16, 18, 19 in CI only) | D8 concurrent index regression, indisvalid, schema, lock; needs CI on PostgreSQL 15, 16, 18 and 19 |
 | 20 | MySQL | in-progress | services suite + tests/mysql.rs on MySQL 8.4.11 (9.x in CI only) | implicit-commit report, GET_LOCK contention; needs CI on MySQL 9.x |
-| 21 | Document operations and MongoDB | in-progress | services suite + tests/mongodb.rs on MongoDB 8.3.13 replica set and standalone; ADR 0019 | lease takeover and contention, idempotent commands; needs explicit SQL-refusal and transaction-restriction cases |
+| 21 | Document operations and MongoDB | done | R11 gate @ a5e995a | services mongodb_replica_set and mongodb_standalone suites, lease cases, mongodb_refuses_sql_and_required_transactions_before_writing |
 | 22 | Feature isolation | done | R11 gate @ 5143cdf | tests/features.rs; cargo hack powerset |
-| 23 | Native migrations without macros | in-progress | manual: init --format rust, make:migration --format rust, cargo db migrate via runner; depth table rows | launcher::frames_must_come_in_order, runner::args, cli::a_launcher_inside_a_runner_refuses; needs prebuilt-runner and application-workspace cases |
+| 23 | Native migrations without macros | done | R11 gate @ a5e995a | examples/native-runner (renamed facade, workspace member), prebuilt runner, cli launcher cases, depth table |
 | 24 | Derive | done | R11 gate @ 5143cdf | ui/pass/derive.rs, ui/fail cases |
 | 25 | Attribute macro | done | R11 gate @ 5143cdf | ui/pass/attribute.rs, derive_and_attribute, helper_above_derive |
 | 26 | Schema macro | done | R11 gate @ 5143cdf | ui/pass/schema.rs, schema_duplicate_column, lifecycle equivalence |
 | 27 | Declarative registration | in-progress | registry_file tests; ui/pass/schema.rs (empty registry) | registry_file::hand_written_code_outside_the_markers_survives_byte_for_byte; needs the mixed fixture run in CI |
-| 28 | Seeders | in-progress | cli developer contract (seed, rerun skip, fresh --seed); fixtures::toml_only_applies_and_seeds | seed cases; needs a seed failure after migrations commit |
+| 28 | Seeders | done | R11 gate @ a5e995a | cli: a_seed_failure_after_migrations_keeps_the_migrations, developer contract; fixtures::toml_only_applies_and_seeds |
 | 29 | Reporting and failure handling | in-progress | report v1 JSON output; generated exit.rs | needs per-kind exit tests; needs a test per FailureKind exit code |
-| 30 | Adoption | in-progress | fixtures projects; baseline implemented | needs examples and baseline tests; needs baseline tests |
+| 30 | Adoption | done | R11 gate @ a5e995a | examples (4), docs/user/java-translation.md, cli::baseline_adopts_only_what_it_verified |
 | 31 | Compatibility suite | in-progress | CI workflows written | needs green CI; needs green CI across the matrix |
-| 32 | Package and release | in-progress | release workflow and xtask release preflight written | needs dry-run publish; needs a dry-run publish and first release |
+| 32 | Package and release | in-progress | cargo publish --workspace --dry-run @ a5e995a: 7 crates packaged and verified | needs the repository URL, the first manual release of each crate, then trusted publishing |
 
 ## Local environment, 2026-12-18
 
@@ -53,6 +53,8 @@ The [ordered checklist](../MIGRATER_IMPLEMENTATION_GUIDE.md#15-ordered-build-che
 - Gate tools from Nix: cargo-nextest 0.9.149, cargo-hack 0.6.46, cargo-deny 0.20.2 (CI pins the versions in `.config/tools.toml`).
 
 ## Verified so far
+
+- Full R11 gate @ a5e995a: nextest 178/178 with CI=true, fmt, clippy, doctests, cargo hack, cargo deny, xtask. `cargo publish --workspace --dry-run` packaged and verified all seven publishable crates.
 
 - Contract suite (`crates/migrater-testkit/tests/services.rs`): 45 cases passed with `CI=true` on SQLite, PostgreSQL 17.11, MySQL 8.4.11 and MongoDB 8.3.13 (replica set and standalone); an unset URL fails the suite in CI.
 - MongoDB refused the guide's single-call lease (`$expr` in an upsert, code 224); ADR 0019 amends D15.
