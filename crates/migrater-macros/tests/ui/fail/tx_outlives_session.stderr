@@ -1,0 +1,11 @@
+error[E0597]: `session` does not live long enough
+ --> tests/ui/fail/tx_outlives_session.rs:6:9
+  |
+4 |     let tx = {
+  |         -- borrow later stored here
+5 |         let mut session = driver.session().await?;
+  |             ----------- binding `session` declared here
+6 |         session.begin().await?
+  |         ^^^^^^^ borrowed value does not live long enough
+7 |     };
+  |     - `session` dropped here while still borrowed

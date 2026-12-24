@@ -1,0 +1,5 @@
+error: unknown key; expected version, name, depends_on, priority, transactional, draft, irreversible or revision
+ --> tests/ui/fail/misspelt_key.rs:4:39
+  |
+4 | #[migration(version = 20261217000100, revsion = "2")]
+  |                                       ^^^^^^^

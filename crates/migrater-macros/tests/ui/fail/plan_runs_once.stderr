@@ -1,0 +1,16 @@
+error[E0382]: use of moved value: `planned`
+ --> tests/ui/fail/plan_runs_once.rs:7:5
+  |
+3 |     let planned = migrater::Migrator::new(migrater::Registry::default(), driver, Default::default())
+  |         ------- move occurs because `planned` has type `Migrator<migrater::Planned>`, which does not implement the `Copy` trait
+...
+6 |     planned.execute().await?;
+  |             --------- `planned` moved due to this method call
+7 |     planned.execute().await?;
+  |     ^^^^^^^ value used here after move
+  |
+note: `migrater::Migrator::<migrater::Planned>::execute` takes ownership of the receiver `self`, which moves `planned`
+ --> $WORKSPACE/crates/migrater-core/src/engine/mod.rs
+  |
+  |     pub async fn execute(self) -> Result<ExecutionReport> {
+  |                          ^^^^

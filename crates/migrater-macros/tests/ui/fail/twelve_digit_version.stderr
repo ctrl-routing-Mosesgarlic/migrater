@@ -1,0 +1,5 @@
+error: version must be a UTC timestamp of 14 digits, YYYYMMDDHHMMSS
+ --> tests/ui/fail/twelve_digit_version.rs:4:23
+  |
+4 | #[migration(version = 202612170001)]
+  |                       ^^^^^^^^^^^^

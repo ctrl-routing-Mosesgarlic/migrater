@@ -59,7 +59,7 @@ A crate may depend on another workspace crate only if (a) the edge is listed bel
 |---|---|
 | `migrater-schema` | no workspace crate |
 | `migrater-core` | `migrater-schema` |
-| `migrater-macros` | no workspace crate (it emits `::migrater::…` paths) |
+| `migrater-macros` | no workspace crate (it emits `::migrater::…` paths); `migrater` (dev-dependency only, for trybuild; ADR 0020) |
 | `migrater-sql` | `migrater-core`, `migrater-schema` |
 | `migrater-nosql` | `migrater-core`, `migrater-schema` |
 | `migrater` | `migrater-core`, `migrater-schema`, and optionally `migrater-macros`, `migrater-sql`, `migrater-nosql` |

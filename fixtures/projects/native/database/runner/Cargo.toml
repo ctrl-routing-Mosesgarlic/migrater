@@ -1,0 +1,15 @@
+[package]
+name = "migrations-runner"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "migrations-runner"
+path = "src/main.rs"
+
+[dependencies]
+# Generated with `version = "0.1.0"`; fixtures build against the workspace.
+migrater = { path = "../../../../../crates/migrater", default-features = false, features = ["macros", "sqlite"] }
+
+[workspace]

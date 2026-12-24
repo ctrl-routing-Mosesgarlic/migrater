@@ -1,0 +1,14 @@
+format = 1
+project = "mixed"
+default_connection = "local"
+migrations = "database/migrations"
+seeders = "database/seeders"
+migration_format = "rust"
+[runner]
+command = ["cargo", "run", "--quiet", "--manifest-path", "database/runner/Cargo.toml", "--"]
+
+[connections.local]
+backend = "sqlite"
+path = "var/dev.db"
+environment = "test"
+allow_destructive = true

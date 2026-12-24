@@ -1,0 +1,277 @@
+//! `cargo-db` as a process: exit codes, the stdout/stderr split, report v1
+//! JSON, guards, redaction and the launcher depth guard (C1–C6, R8).
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "test helpers are outside #[test] functions"
+)]
+
+use std::path::Path;
+
+use assert_cmd::Command;
+use predicates::prelude::*;
+use serde_json::Value;
+
+fn db(dir: &Path) -> Command {
+    let mut command = Command::cargo_bin("cargo-db").unwrap();
+    command
+        .current_dir(dir)
+        .env_remove("MIGRATER_CONFIG")
+        .env_remove("MIGRATER_RUNNER_DEPTH")
+        .env("NO_COLOR", "1");
+    command
+}
+
+fn schema() -> jsonschema::Validator {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../contracts/report.v1.schema.json");
+    jsonschema::validator_for(
+        &serde_json::from_str::<Value>(&std::fs::read_to_string(path).unwrap()).unwrap(),
+    )
+    .unwrap()
+}
+
+/// Runs with `--output json` and returns the one document on stdout.
+fn report(command: &mut Command, code: i32) -> Value {
+    let output = command.arg("--output").arg("json").output().unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(code),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(text.lines().count(), 1, "exactly one document: {text}");
+    let value: Value = serde_json::from_str(&text).unwrap();
+    assert!(schema().is_valid(&value), "not report v1: {value}");
+    assert_eq!(value["exit_code"], code);
+    value
+}
+
+const USERS: &str = "format = 1\nversion = 20261217000100\nname = \"create_users\"\n[[up]]\nop = \"create_table\"\ntable = \"users\"\ncolumns = [{ name = \"id\", type = \"id\" }]\n[[down]]\nop = \"drop_table\"\ntable = \"users\"\n";
+
+#[test]
+fn the_one_command_parses_like_cargo_runs_it() {
+    let dir = tempfile::tempdir().unwrap();
+    db(dir.path())
+        .args(["db", "--help"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Usage: cargo db"));
+    db(dir.path())
+        .args(["--version"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(env!("CARGO_PKG_VERSION")));
+    db(dir.path()).args(["db", "nope"]).assert().code(2);
+    db(dir.path())
+        .args(["db", "db", "migrate"])
+        .assert()
+        .code(2);
+    db(dir.path())
+        .args(["migrate:rollback", "--steps", "0"])
+        .assert()
+        .code(2);
+    db(dir.path())
+        .args(["migrate", "--format", "toml"])
+        .assert()
+        .code(2);
+}
+
+#[test]
+fn a_missing_configuration_is_exit_7_on_stderr() {
+    let dir = tempfile::tempdir().unwrap();
+    db(dir.path())
+        .arg("migrate:status")
+        .assert()
+        .code(7)
+        .stdout(predicate::str::is_empty())
+        .stderr(predicate::str::contains("cargo db init"));
+    let json = report(db(dir.path()).arg("migrate:status"), 7);
+    assert_eq!(json["command"], "migrate:status");
+}
+
+#[test]
+fn the_developer_contract_runs_on_sqlite() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    db(root)
+        .args(["init", "--backend", "sqlite", "--format", "toml"])
+        .assert()
+        .success();
+    db(root)
+        .arg("init")
+        .assert()
+        .code(6)
+        .stderr(predicate::str::contains("nothing was overwritten"));
+    db(root)
+        .args(["make:migration", "create_users"])
+        .assert()
+        .success();
+    let draft = std::fs::read_dir(root.join("database/migrations"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    db(root)
+        .arg("migrate")
+        .assert()
+        .code(3)
+        .stderr(predicate::str::contains("create_users"));
+    let status = report(db(root).arg("migrate:status"), 0);
+    assert_eq!(status["steps"][0]["state"], "draft");
+    std::fs::remove_file(&draft).unwrap();
+    std::fs::write(
+        root.join("database/migrations/20261217000100_create_users.toml"),
+        USERS,
+    )
+    .unwrap();
+    db(root).arg("migrate:validate").assert().success();
+    db(root)
+        .args(["migrate", "--dry-run"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("CREATE TABLE \"users\""));
+    assert!(
+        !root.join("var/dev.db").exists(),
+        "a dry run writes nothing (D1)"
+    );
+    let applied = report(db(root).arg("migrate"), 0);
+    assert_eq!(
+        (
+            applied["batch"].as_i64(),
+            applied["steps"][0]["state"].as_str()
+        ),
+        (Some(1), Some("applied"))
+    );
+    let again = report(db(root).arg("migrate"), 0);
+    assert_eq!(again["steps"], Value::Array(Vec::new()));
+    db(root)
+        .arg("schema:inspect")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("table users"));
+    db(root)
+        .args(["make:seeder", "demo_users"])
+        .assert()
+        .success();
+    std::fs::write(
+        root.join("database/seeders/demo_users.toml"),
+        "format = 1\nname = \"demo_users\"\ntable = \"users\"\nrows = [{ id = 7 }]\n",
+    )
+    .unwrap();
+    db(root)
+        .arg("seed")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Seeded demo_users"));
+    db(root)
+        .arg("seed")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Skipped demo_users"));
+    db(root)
+        .args(["migrate:rollback", "--steps", "1"])
+        .assert()
+        .code(6)
+        .stderr(predicate::str::contains("--confirm"));
+    db(root)
+        .args(["migrate:rollback", "--steps", "1", "--confirm"])
+        .assert()
+        .success();
+    db(root).arg("migrate").assert().success();
+    db(root)
+        .args(["migrate:refresh", "--confirm"])
+        .assert()
+        .success();
+    db(root)
+        .args(["migrate:fresh", "--confirm", "--seed"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Seeded demo_users"));
+    // An unset environment counts as production (ADR 0007).
+    let config = std::fs::read_to_string(root.join("migrater.toml"))
+        .unwrap()
+        .replace("environment = \"development\"\n", "");
+    std::fs::write(root.join("migrater.toml"), config).unwrap();
+    db(root)
+        .args(["migrate:fresh", "--confirm"])
+        .assert()
+        .code(6)
+        .stderr(predicate::str::contains("production"));
+    db(root)
+        .arg("debug-migrations")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("environment: production (unset)"));
+}
+
+#[test]
+fn a_planted_password_appears_in_no_output() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("migrater.toml"),
+        "format = 1\nproject = \"shop\"\ndefault_connection = \"remote\"\n[connections.remote]\nbackend = \"postgres\"\nurl_env = \"SHOP_URL\"\n",
+    )
+    .unwrap();
+    for (args, json) in [
+        (vec!["migrate:status"], false),
+        (vec!["debug-migrations"], false),
+        (vec!["migrate"], true),
+    ] {
+        let mut command = db(dir.path());
+        command.args(&args).env(
+            "SHOP_URL",
+            "postgres://app:planted-password-91@127.0.0.1:1/shop?password=planted-password-91",
+        );
+        if json {
+            command.args(["--output", "json"]);
+        }
+        let output = command.output().unwrap();
+        let all = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            !all.contains("planted-password-91"),
+            "{args:?} leaked the password: {all}"
+        );
+    }
+    db(dir.path())
+        .arg("migrate:status")
+        .assert()
+        .code(7)
+        .stderr(predicate::str::contains("$SHOP_URL"));
+}
+
+#[test]
+fn a_launcher_inside_a_runner_refuses() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("migrater.toml"),
+        "format = 1\nproject = \"shop\"\ndefault_connection = \"local\"\n[runner]\ncommand = [\"definitely-not-run\"]\n[connections.local]\nbackend = \"sqlite\"\npath = \"app.db\"\nenvironment = \"test\"\n",
+    )
+    .unwrap();
+    db(dir.path())
+        .arg("migrate")
+        .env("MIGRATER_RUNNER_DEPTH", "1")
+        .assert()
+        .code(7)
+        .stderr(predicate::str::contains("nested launches are refused"));
+    db(dir.path())
+        .arg("migrate")
+        .env("MIGRATER_RUNNER_DEPTH", "")
+        .assert()
+        .code(7);
+    db(dir.path())
+        .arg("migrate")
+        .assert()
+        .code(7)
+        .stderr(predicate::str::contains("cannot start the runner"));
+}
+
+#[test]
+fn trycmd_cases() {
+    trycmd::TestCases::new().case("tests/cmd/*.toml");
+}

@@ -1,0 +1,5 @@
+error: say why the migration cannot be reversed
+ --> tests/ui/fail/blank_irreversible.rs:4:54
+  |
+4 | #[migration(version = 20261217000100, irreversible = " ")]
+  |                                                      ^^^

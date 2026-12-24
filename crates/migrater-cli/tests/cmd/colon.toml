@@ -1,0 +1,23 @@
+bin.name = "cargo-db"
+args = ["db", "migrate:rollback", "--help"]
+status.code = 0
+stdout = """
+Undo the latest batches
+
+Usage: cargo db migrate:rollback [OPTIONS]
+
+Options:
+      --config <PATH>         Use this configuration file instead of discovering migrater.toml
+      --steps <STEPS>         [default: 1]
+      --connection <NAME>     Use this named connection instead of default_connection
+      --dry-run               Show the plan without writing anything
+      --confirm               Required to run a destructive command
+      --path <DIR>            Read migrations from this directory
+      --output <OUTPUT>       The shape of what the command prints [default: human] [possible values: human, json]
+      --verbose               Print error causes and progress events
+      --lock-wait <DURATION>  How long to wait for another run's lock, such as 30s or 500ms
+      --no-color              Never print colour codes (also honoured: NO_COLOR)
+  -h, --help                  Print help
+  -V, --version               Print version
+"""
+stderr = ""

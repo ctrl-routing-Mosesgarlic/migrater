@@ -1,0 +1,37 @@
+bin.name = "cargo-db"
+args = ["db", "--help"]
+status.code = 0
+stdout = """
+Database migrations for any project
+
+Usage: cargo db [OPTIONS] <COMMAND>
+
+Commands:
+  init              Write migrater.toml and the migrations and seeders directories
+  make:migration    Write a draft migration with a unique UTC version
+  make:seeder       Write a draft seeder
+  migrate:validate  Check migrations, their graph and capabilities, and history drift
+  migrate:status    Show every migration's state. Writes nothing
+  migrate           Apply pending migrations as one batch
+  migrate:rollback  Undo the latest batches
+  migrate:refresh   Undo every batch, then apply everything again
+  migrate:fresh     Drop the objects migrations created, reset history and apply everything
+  recover           Resolve steps an earlier run left unfinished
+  baseline          Record an existing database as migrated up to a version, after checking it
+  schema:inspect    Show the actual tables, columns, indexes and constraints
+  debug-migrations  Show discovery, ordering, capabilities and history, redacted
+  seed              Run the seeders in dependency order
+  help              Print this message or the help of the given subcommand(s)
+
+Options:
+      --config <PATH>         Use this configuration file instead of discovering migrater.toml
+      --connection <NAME>     Use this named connection instead of default_connection
+      --path <DIR>            Read migrations from this directory
+      --output <OUTPUT>       The shape of what the command prints [default: human] [possible values: human, json]
+      --verbose               Print error causes and progress events
+      --lock-wait <DURATION>  How long to wait for another run's lock, such as 30s or 500ms
+      --no-color              Never print colour codes (also honoured: NO_COLOR)
+  -h, --help                  Print help
+  -V, --version               Print version
+"""
+stderr = ""

@@ -1,0 +1,21 @@
+error[E0080]: evaluation panicked: varchar length must be 1 to 65535
+ --> $RUST/core/src/panic.rs
+  |
+  = note: evaluation of `migrater::TableBuilder::varchar::<0>::{constant#0}` failed here
+  |
+ ::: $WORKSPACE/crates/migrater-schema/src/table.rs
+  |
+  |         const { assert!(N >= 1 && N <= 65_535, "varchar length must be 1 to 65535") };
+  |                 ------------------------------------------------------------------- in this macro invocation
+
+note: erroneous constant encountered
+ --> $WORKSPACE/crates/migrater-schema/src/table.rs
+  |
+  |         const { assert!(N >= 1 && N <= 65_535, "varchar length must be 1 to 65535") };
+  |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: the above error was encountered while instantiating `fn TableBuilder::varchar::<0>`
+ --> tests/ui/fail/varchar_zero.rs:3:9
+  |
+3 |         t.varchar::<0>("a");
+  |         ^^^^^^^^^^^^^^^^^^^

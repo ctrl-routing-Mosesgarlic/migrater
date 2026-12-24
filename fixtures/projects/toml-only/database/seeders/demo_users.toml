@@ -1,0 +1,4 @@
+format = 1
+name = "demo_users"
+table = "users"
+rows = [{ email = "ada@example.test" }, { email = "grace@example.test" }]

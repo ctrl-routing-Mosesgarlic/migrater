@@ -1,0 +1,12 @@
+format = 1
+project = "toml_only"
+default_connection = "local"
+migrations = "database/migrations"
+seeders = "database/seeders"
+migration_format = "toml"
+
+[connections.local]
+backend = "sqlite"
+path = "var/dev.db"
+environment = "test"
+allow_destructive = true

@@ -23,3 +23,7 @@ migrater-schema.workspace = true
 mongodb = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 tokio = { workspace = true, features = ["time"] }
+
+[dev-dependencies]
+mongodb.workspace = true
+tokio.workspace = true

@@ -27,5 +27,6 @@ sqlx.workspace = true
 tokio = { workspace = true, features = ["time"] }
 
 [dev-dependencies]
+sqlx = { workspace = true, features = ["sqlite", "postgres", "mysql"] }
 tempfile.workspace = true
 tokio.workspace = true

@@ -1,0 +1,5 @@
+error: column `id` is declared twice
+ --> tests/ui/fail/schema_duplicate_column.rs:5:13
+  |
+5 |             id: Text
+  |             ^^

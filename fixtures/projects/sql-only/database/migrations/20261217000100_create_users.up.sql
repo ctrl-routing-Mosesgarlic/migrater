@@ -1,0 +1,5 @@
+-- Users, as plain SQL.
+CREATE TABLE users (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  email TEXT NOT NULL UNIQUE
+);

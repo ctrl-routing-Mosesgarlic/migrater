@@ -14,15 +14,26 @@ pub(crate) fn edges() -> Result<BTreeMap<&'static str, BTreeSet<&'static str>>> 
         .ok_or("missing R4")?
         .0;
     let mut map = BTreeMap::new();
+    dev_only().clear();
     for line in section.lines().filter(|l| l.starts_with("| `")) {
         let mut fields = line.split('`').skip(1).step_by(2);
         let name = fields.next().ok_or("R3 row without name")?;
+        if line.contains("dev-dependency only") {
+            dev_only().insert(name);
+        }
         map.insert(name, fields.filter(|s| s.starts_with("migrater")).collect());
     }
     if map.len() != 10 {
         return Err("incomplete R3 table".into());
     }
     Ok(map)
+}
+
+/// Crates whose R3 row allows workspace crates as dev-dependencies only.
+fn dev_only() -> std::sync::MutexGuard<'static, BTreeSet<&'static str>> {
+    static SET: std::sync::Mutex<BTreeSet<&'static str>> = std::sync::Mutex::new(BTreeSet::new());
+    SET.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 pub(crate) fn check(packages: &[Value]) -> Result {
@@ -53,7 +64,7 @@ pub(crate) fn check(packages: &[Value]) -> Result {
             }
             if !names.contains(dest)
                 || !allowed.contains(dest)
-                || (rule == "migrater-testkit" && dep["kind"] != "dev")
+                || (dev_only().contains(rule) && dep["kind"] != "dev")
             {
                 return Err(format!("forbidden dependency {name} -> {dest}").into());
             }

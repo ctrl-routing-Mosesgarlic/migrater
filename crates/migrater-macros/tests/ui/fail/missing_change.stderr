@@ -1,0 +1,21 @@
+error[E0277]: the trait bound `NoChange: Change` is not satisfied
+ --> tests/ui/fail/missing_change.rs:5:12
+  |
+5 | pub struct NoChange;
+  |            ^^^^^^^^ unsatisfied trait bound
+  |
+help: the trait `Change` is not implemented for `NoChange`
+ --> tests/ui/fail/missing_change.rs:5:1
+  |
+5 | pub struct NoChange;
+  | ^^^^^^^^^^^^^^^^^^^
+help: the trait `Change` is implemented for `FileMigration`
+ --> $WORKSPACE/crates/migrater-core/src/migration.rs
+  |
+  | impl Change for FileMigration {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: required by a bound in `migrater::Migration`
+ --> $WORKSPACE/crates/migrater-core/src/migration.rs
+  |
+  | pub trait Migration: Change + Send + Sync {
+  |                      ^^^^^^ required by this bound in `Migration`

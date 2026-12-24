@@ -30,3 +30,4 @@ assert_cmd.workspace = true
 jsonschema.workspace = true
 predicates.workspace = true
 tempfile.workspace = true
+trycmd.workspace = true

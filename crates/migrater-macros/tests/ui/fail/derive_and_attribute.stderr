@@ -1,0 +1,5 @@
+error: use the derive or the attribute, not both
+ --> tests/ui/fail/derive_and_attribute.rs:4:1
+  |
+4 | #[migration(version = 20261217000100)]
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
