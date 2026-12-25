@@ -13,17 +13,15 @@ pub const REGISTRY_END: &str = "// migrater:registry:end";
 pub fn insert(text: &str, start: &str, end: &str, line: &str) -> Result<String> {
     let begin = text
         .find(start)
-        .ok_or_else(|| Error::Configuration(format!("marker `{start}` is missing")))?;
+        .ok_or_else(|| Error::Discovery(format!("marker `{start}` is missing")))?;
     let after_start = text[begin..]
         .find('\n')
         .map(|n| begin + n + 1)
-        .ok_or_else(|| Error::Configuration(format!("nothing follows `{start}`")))?;
+        .ok_or_else(|| Error::Discovery(format!("nothing follows `{start}`")))?;
     let stop = text[after_start..]
         .find(end)
         .map(|n| after_start + n)
-        .ok_or_else(|| {
-            Error::Configuration(format!("marker `{end}` is missing after `{start}`"))
-        })?;
+        .ok_or_else(|| Error::Discovery(format!("marker `{end}` is missing after `{start}`")))?;
     let indent_at = text[..stop].rfind('\n').map_or(0, |n| n + 1);
     let indent = &text[indent_at..stop];
     let mut entries: Vec<String> = text[after_start..indent_at]

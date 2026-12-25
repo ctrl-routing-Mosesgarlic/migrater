@@ -753,3 +753,46 @@ fn a_standalone_project_runs_without_a_compiler() {
         .assert()
         .success();
 }
+
+// A runner file without its marker comments: nothing is created or changed,
+// and the message names that file, not migrater.toml.
+#[test]
+fn a_missing_marker_leaves_nothing_behind_and_names_its_file() {
+    for (file, marker) in [
+        ("mod.rs", "// migrater:modules:end"),
+        ("registry.rs", "// migrater:registry:start"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        db(dir.path())
+            .args(["init", "--format", "rust"])
+            .assert()
+            .success();
+        let folder = dir.path().join("database/runner/src/migrations");
+        let path = folder.join(file);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains(marker), "{file}");
+        std::fs::write(&path, text.replace(marker, "")).unwrap();
+        let before = snapshot(&folder);
+        let output = db(dir.path())
+            .args(["make:migration", "add_phone", "--format", "rust"])
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(snapshot(&folder), before, "{file}: {stderr}");
+        assert_eq!(output.status.code(), Some(3), "{stderr}");
+        assert!(stderr.contains(file) && stderr.contains(marker), "{stderr}");
+        assert!(!stderr.contains("migrater.toml"), "{stderr}");
+    }
+}
+
+/// Every file in a folder with its text.
+fn snapshot(dir: &Path) -> std::collections::BTreeMap<String, String> {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| {
+            let path = entry.unwrap().path();
+            let text = std::fs::read_to_string(&path).unwrap();
+            (path.display().to_string(), text)
+        })
+        .collect()
+}

@@ -1,5 +1,7 @@
 //! `make:migration` and `make:seeder`: drafts, created exclusively.
-use migrater::{MigrationFormat, Result};
+use std::path::PathBuf;
+
+use migrater::{Error, MigrationFormat, Result};
 
 use super::Context;
 use crate::args::Format;
@@ -14,6 +16,37 @@ fn chosen(format: Option<Format>, project: MigrationFormat) -> Format {
     })
 }
 
+/// One runner file that lists the migrations, and its text with one more.
+struct Listing {
+    path: PathBuf,
+    before: String,
+    after: String,
+}
+
+impl Listing {
+    fn new(path: PathBuf, start: &str, end: &str, line: &str) -> Result<Self> {
+        let before = std::fs::read_to_string(&path)
+            .map_err(|e| Error::Discovery(format!("cannot read {}: {e}", path.display())))?;
+        let after = registry_file::insert(&before, start, end, line).map_err(|e| match e {
+            Error::Discovery(problem) => Error::Discovery(format!(
+                "{}: {problem}; put the comment back and run the command again. Nothing was created",
+                path.display()
+            )),
+            other => other,
+        })?;
+        Ok(Self {
+            path,
+            before,
+            after,
+        })
+    }
+
+    fn write(&self) -> Result<()> {
+        std::fs::write(&self.path, &self.after)
+            .map_err(|e| Error::Discovery(format!("cannot write {}: {e}", self.path.display())))
+    }
+}
+
 pub fn migration(context: &Context<'_>, raw: &str, format: Option<Format>) -> Result<Outcome> {
     let name = name(raw)?;
     let config = context.config(false)?;
@@ -24,42 +57,38 @@ pub fn migration(context: &Context<'_>, raw: &str, format: Option<Format>) -> Re
     let written = match chosen(format, config.migration_format) {
         Format::Rust => {
             if !runner.join("registry.rs").is_file() {
-                return Err(migrater::Error::Configuration(
+                return Err(Error::Configuration(
                     "no runner crate at database/runner; run `cargo db init --format rust` first"
                         .into(),
                 ));
             }
             let module = format!("m{stem}");
+            // Work out both edits first: a file without its markers must
+            // leave nothing behind.
+            let modules = Listing::new(
+                runner.join("mod.rs"),
+                registry_file::MODULES_START,
+                registry_file::MODULES_END,
+                &format!("pub mod {module};"),
+            )?;
+            let registry = Listing::new(
+                runner.join("registry.rs"),
+                registry_file::REGISTRY_START,
+                registry_file::REGISTRY_END,
+                &format!("super::{module}::{},", templates::type_name(name.as_str())),
+            )?;
             let path = create(
                 &runner,
                 &format!("{module}.rs"),
                 &templates::rust_migration(version, name.as_str()),
             )?;
-            let edit = |file: &str, start, end, line: String| -> migrater::Result<()> {
-                let target = runner.join(file);
-                let text = std::fs::read_to_string(&target).map_err(|e| {
-                    migrater::Error::Configuration(format!("cannot read {}: {e}", target.display()))
-                })?;
-                let updated = registry_file::insert(&text, start, end, &line)?;
-                std::fs::write(&target, updated).map_err(|e| {
-                    migrater::Error::Configuration(format!(
-                        "cannot write {}: {e}",
-                        target.display()
-                    ))
-                })
-            };
-            edit(
-                "mod.rs",
-                registry_file::MODULES_START,
-                registry_file::MODULES_END,
-                format!("pub mod {module};"),
-            )?;
-            edit(
-                "registry.rs",
-                registry_file::REGISTRY_START,
-                registry_file::REGISTRY_END,
-                format!("super::{module}::{},", templates::type_name(name.as_str())),
-            )?;
+            if let Err(error) = modules.write().and_then(|()| registry.write()) {
+                // Undo what was written; the write error is what to report.
+                let _ = std::fs::write(&modules.path, &modules.before);
+                let _ = std::fs::write(&registry.path, &registry.before);
+                let _ = std::fs::remove_file(&path);
+                return Err(error);
+            }
             vec![path]
         }
         Format::Toml => vec![create(

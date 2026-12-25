@@ -52,6 +52,11 @@ The [ordered checklist](../MIGRATER_IMPLEMENTATION_GUIDE.md#15-ordered-build-che
 - Servers: PostgreSQL 15.19, 16.15, 17.11, 18.6 and 19rc1; MySQL 8.4.11 and 9.7.2; MongoDB 8.3.13 as a replica set and standalone.
 - Gate tools from Nix: cargo-nextest 0.9.149, cargo-hack 0.6.46, cargo-deny 0.20.2 (CI pins its versions in `.config/tools.toml`).
 
+## In progress, 2026-12-25
+
+- `make:migration --format rust` left its new file behind when `mod.rs` or `registry.rs` lacked a marker comment, and then pointed to `migrater.toml`. Fixed, with `cli::a_missing_marker_leaves_nothing_behind_and_names_its_file` (row 05). Clippy and the CLI tests passed; the full R11 gate has not run on this change yet.
+- Rows 09, 19, 20, 21 and 31 wait for CI on the pushed commit.
+
 ## Verified so far
 
 - Full R11 gate @ e07f829, on a clean `git clone`, with `CI=true` and every service suite: nextest 234/234 and nothing skipped, fmt, clippy, doctests, cargo hack, cargo deny, xtask. `cargo hack` runs with `--all-targets` (ADR 0014).
