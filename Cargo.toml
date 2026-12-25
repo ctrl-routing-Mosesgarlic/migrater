@@ -18,7 +18,7 @@ migrater-nosql = { path = "crates/migrater-nosql", version = "0.1.0", default-fe
 migrater = { path = "crates/migrater", version = "0.1.0", default-features = false }
 assert_cmd = "2.2"
 clap = { version = "4.6", features = ["derive"] }
-jsonschema = { version = "0.66", default-features = false }
+jsonschema = { version = "0.67", default-features = false }
 mongodb = { version = "3.11.0", default-features = false, features = ["compat-3-3-0", "bson-3", "rustls-tls", "dns-resolver"] }
 proc-macro-crate = "3.5"
 proc-macro2 = "1"
