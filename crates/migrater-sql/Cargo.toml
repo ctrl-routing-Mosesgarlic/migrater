@@ -16,8 +16,8 @@ workspace = true
 
 [features]
 sqlite = ["sqlx/sqlite-bundled"]
-postgres = ["sqlx/postgres", "dep:sha2"]
-mysql = ["sqlx/mysql", "dep:sha2"]
+postgres = ["sqlx/postgres", "sqlx/tls-rustls-aws-lc-rs", "dep:sha2"]
+mysql = ["sqlx/mysql", "sqlx/tls-rustls-aws-lc-rs", "dep:sha2"]
 
 [dependencies]
 migrater-core.workspace = true

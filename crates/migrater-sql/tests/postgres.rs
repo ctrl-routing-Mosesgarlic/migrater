@@ -170,3 +170,29 @@ async fn an_invalid_index_left_by_a_concurrent_build_is_caught() {
         "{chain}"
     );
 }
+
+// A server that offers TLS must not meet a build without it: remote
+// connections require TLS (R8, ADR 0008). `LOCALHOST` resolves like
+// `localhost` but is not on the list of names that may skip it.
+#[tokio::test]
+async fn remote_connections_have_tls() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut request = [0; 8];
+        socket.read_exact(&mut request).await.unwrap();
+        // "Yes, start TLS", then whatever the client sends first.
+        socket.write_all(b"S").await.unwrap();
+        let mut hello = [0; 1];
+        socket.read_exact(&mut hello).await.map(|_| hello[0])
+    });
+    let url = format!("postgres://app:x@LOCALHOST:{port}/app");
+    let _ = driver(&url).read_snapshot().await;
+    assert_eq!(
+        server.await.unwrap().ok(),
+        Some(0x16),
+        "the client starts a TLS handshake"
+    );
+}
