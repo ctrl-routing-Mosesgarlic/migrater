@@ -284,6 +284,10 @@ impl Fixture {
     }
 
     async fn execute(&self, sql: &str) {
+        self.try_execute(sql).await.unwrap();
+    }
+
+    async fn try_execute(&self, sql: &str) -> Result<(), sqlx::Error> {
         let sql = sqlx::AssertSqlSafe(sql.to_owned());
         match self.backend {
             Backend::Sqlite => {
@@ -291,18 +295,18 @@ impl Fixture {
                     sqlx::SqliteConnection::connect(&format!("sqlite://{}?mode=rwc", self.url))
                         .await
                         .unwrap();
-                sqlx::raw_sql(sql).execute(&mut conn).await.unwrap();
-                conn.close().await.unwrap();
+                sqlx::raw_sql(sql).execute(&mut conn).await?;
+                conn.close().await
             }
             Backend::Postgres => {
                 let mut conn = sqlx::PgConnection::connect(&self.url).await.unwrap();
-                sqlx::raw_sql(sql).execute(&mut conn).await.unwrap();
-                conn.close().await.unwrap();
+                sqlx::raw_sql(sql).execute(&mut conn).await?;
+                conn.close().await
             }
             _ => {
                 let mut conn = sqlx::MySqlConnection::connect(&self.url).await.unwrap();
-                sqlx::raw_sql(sql).execute(&mut conn).await.unwrap();
-                conn.close().await.unwrap();
+                sqlx::raw_sql(sql).execute(&mut conn).await?;
+                conn.close().await
             }
         }
     }
@@ -990,6 +994,55 @@ async fn one_handle_runs_many_times(fixture: Fixture) {
     }
 }
 
+// A column's `references` is a real foreign key on every SQL backend, in a
+// new table and on an added column. MySQL 8.4 accepts the inline form and
+// ignores it without a word.
+async fn column_references_are_enforced(fixture: Fixture) {
+    if !fixture.sql() {
+        return; // MongoDB has no foreign keys.
+    }
+    let (mut up, mut down) = (Schema::default(), Schema::default());
+    up.create_table("users", |t| t.id()).unwrap();
+    up.create_table("posts", |t| {
+        t.id();
+        t.big_integer("user_id")
+            .not_null()
+            .references("users", "id")
+            .on_delete(migrater::ForeignKeyAction::Cascade);
+    })
+    .unwrap();
+    up.alter_table("posts", |t| {
+        t.add_columns(|t| {
+            t.big_integer("editor_id").references("users", "id");
+        });
+    })
+    .unwrap();
+    down.drop_table("posts").unwrap();
+    down.drop_table("users").unwrap();
+    let posts = FileMigration {
+        meta: migrater::MigrationMeta::new(Version::new(20_260_101_000_001).unwrap(), "posts"),
+        up: up.into_operations(),
+        down: down.into_operations(),
+    };
+    migrate(&fixture, vec![posts]).await.unwrap();
+    fixture
+        .execute("INSERT INTO users (id) VALUES (1), (2)")
+        .await;
+    fixture
+        .execute("INSERT INTO posts (user_id, editor_id) VALUES (1, 2)")
+        .await;
+    for orphan in [
+        "INSERT INTO posts (user_id) VALUES (99)",
+        "INSERT INTO posts (user_id, editor_id) VALUES (1, 99)",
+        "DELETE FROM users WHERE id = 2",
+    ] {
+        assert!(fixture.try_execute(orphan).await.is_err(), "{orphan}");
+    }
+    // The action came along too.
+    fixture.execute("DELETE FROM users WHERE id = 1").await;
+    fixture.execute("DELETE FROM users WHERE id = 2").await;
+}
+
 // Item 29: an observer sees the run and cannot change it, even by failing.
 async fn an_observer_cannot_change_the_outcome(fixture: Fixture) {
     let quiet = migrate(&fixture, vec![journaled(&fixture, &TWO)])
@@ -1311,6 +1364,7 @@ macro_rules! suite {
             case!(a_failed_resume_can_be_resumed);
             case!(an_interrupted_fresh_is_finished_by_the_next);
             case!(one_handle_runs_many_times);
+            case!(column_references_are_enforced);
             case!(an_observer_cannot_change_the_outcome);
             case!(cancellation_stops_at_a_safe_point_and_frees_the_lock);
             case!(rollback_spans_batches_and_a_failing_down_changes_nothing);

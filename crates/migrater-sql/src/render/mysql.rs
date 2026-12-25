@@ -9,6 +9,9 @@ pub(crate) struct Mysql;
 impl Dialect for Mysql {
     const BACKEND: Backend = Backend::Mysql;
 
+    /// MySQL before 9.0 parses an inline `REFERENCES` and ignores it.
+    const INLINE_REFERENCES: bool = false;
+
     fn quote(&self, name: &str) -> String {
         format!("`{name}`")
     }

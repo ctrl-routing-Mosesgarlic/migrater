@@ -24,6 +24,9 @@ pub(crate) type Rendered = Result<Vec<String>, DriverError>;
 pub(crate) trait Dialect {
     const BACKEND: Backend;
 
+    /// Whether `REFERENCES` inside a column definition makes a foreign key.
+    const INLINE_REFERENCES: bool = true;
+
     /// Quotes a validated identifier.
     fn quote(&self, name: &str) -> String;
 
@@ -102,15 +105,38 @@ pub(crate) trait Dialect {
             sql += " DEFAULT ";
             sql += &self.default(column, value)?;
         }
-        if let Some(key) = &column.references {
-            sql += &format!(
-                " REFERENCES {} ({})",
-                self.qualified(&key.table),
-                self.quote(key.column.as_str())
-            );
-            sql += &actions(key.on_delete, key.on_update);
+        if Self::INLINE_REFERENCES
+            && let Some(target) = self.references(column)
+        {
+            sql += " ";
+            sql += &target;
         }
         Ok(sql)
+    }
+
+    /// `REFERENCES table (column) ...` for a column that has a foreign key.
+    fn references(&self, column: &Column) -> Option<String> {
+        column.references.as_ref().map(|key| {
+            format!(
+                "REFERENCES {} ({}){}",
+                self.qualified(&key.table),
+                self.quote(key.column.as_str()),
+                actions(key.on_delete, key.on_update)
+            )
+        })
+    }
+
+    /// The same key as a clause of its own, where the inline form does
+    /// nothing.
+    fn separate_key(&self, column: &Column) -> Option<String> {
+        if Self::INLINE_REFERENCES {
+            return None;
+        }
+        let target = self.references(column)?;
+        Some(format!(
+            "FOREIGN KEY ({}) {target}",
+            self.quote(column.name.as_str())
+        ))
     }
 
     /// A table-level constraint.
@@ -162,6 +188,7 @@ pub(crate) trait Dialect {
                     .iter()
                     .map(|column| self.column(column))
                     .collect::<Result<Vec<_>, _>>()?;
+                parts.extend(created.columns.iter().filter_map(|c| self.separate_key(c)));
                 for constraint in &created.constraints {
                     parts.push(self.constraint(constraint)?);
                 }
@@ -182,9 +209,11 @@ pub(crate) trait Dialect {
                 table: name,
                 column,
             } => vec![format!(
-                "ALTER TABLE {} ADD COLUMN {}",
+                "ALTER TABLE {} ADD COLUMN {}{}",
                 table(name),
-                self.column(column)?
+                self.column(column)?,
+                self.separate_key(column)
+                    .map_or_else(String::new, |key| format!(", ADD {key}"))
             )],
             Operation::RenameColumn {
                 table: name,

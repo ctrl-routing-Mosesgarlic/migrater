@@ -205,6 +205,12 @@ pub fn operation(operation: &Operation) -> Result {
                     "add a primary key with add_primary_key, not on an added or changed column",
                 ));
             }
+            if matches!(operation, Operation::ChangeColumn { .. }) && column.references.is_some() {
+                return Err(SchemaError::Incompatible(
+                    column.name.to_string(),
+                    "add a foreign key with add_foreign_key, not on a changed column",
+                ));
+            }
             Ok(())
         }
         Operation::AddPrimaryKey { columns, .. } | Operation::AddUnique { columns, .. } => {
@@ -349,6 +355,20 @@ mod tests {
         assert!(!rejected(|t| {
             t.timestamp("a").default(DefaultValue::CurrentTimestamp);
         }));
+    }
+
+    #[test]
+    fn a_changed_column_cannot_take_a_reference() {
+        let mut schema = Schema::default();
+        let changed = schema.alter_table("t", |t| {
+            t.change_columns(|t| {
+                t.big_integer("user_id").references("users", "id");
+            });
+        });
+        assert!(
+            matches!(changed, Err(SchemaError::Incompatible(..))),
+            "{changed:?}"
+        );
     }
 
     #[test]

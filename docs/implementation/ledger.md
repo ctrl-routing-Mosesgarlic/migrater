@@ -56,6 +56,7 @@ The [ordered checklist](../MIGRATER_IMPLEMENTATION_GUIDE.md#15-ordered-build-che
 
 - `make:migration --format rust` left its new file behind when `mod.rs` or `registry.rs` lacked a marker comment, and then pointed to `migrater.toml`. Fixed, with `cli::a_missing_marker_leaves_nothing_behind_and_names_its_file` (row 05). Clippy and the CLI tests passed; the full R11 gate has not run on this change yet.
 - `cargo db migrate status` now suggests `migrate:status`, still with exit code 2: `cli::a_word_after_migrate_suggests_the_real_command` (row 03). Clippy and the CLI tests passed; the full gate has not run on it yet.
+- The owner's hands-on test on MySQL found that a column's `references` made no foreign key on MySQL 8.4, which ignores the inline form. Fixed: the key is now a clause of its own, and `change_column` refuses a reference it would have dropped. Tests: `services::*::column_references_are_enforced` (row 20), `validate::a_changed_column_cannot_take_a_reference` (row 07).
 - The tag `v0.1.0` waits for green CI on the commit it will mark. `release.yml` runs only on pushes to `main`, so the tag starts no release; the test workflows do run on it.
 - Rows 09, 19, 20, 21 and 31 wait for CI on the pushed commit.
 
