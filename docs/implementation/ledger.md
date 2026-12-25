@@ -57,13 +57,13 @@ The [ordered checklist](../MIGRATER_IMPLEMENTATION_GUIDE.md#15-ordered-build-che
 - `make:migration --format rust` left its new file behind when `mod.rs` or `registry.rs` lacked a marker comment, and then pointed to `migrater.toml`. Fixed, with `cli::a_missing_marker_leaves_nothing_behind_and_names_its_file` (row 05).
 - `cargo db migrate status` now suggests `migrate:status`, still with exit code 2: `cli::a_word_after_migrate_suggests_the_real_command` (row 03).
 - The owner's hands-on test on MySQL found that a column's `references` made no foreign key on MySQL 8.4, which ignores the inline form. Fixed: the key is now a clause of its own, and `change_column` refuses a reference it would have dropped. Tests: `services::*::column_references_are_enforced` (row 20), `validate::a_changed_column_cannot_take_a_reference` (row 07).
-- The tag `v0.1.0` waits for green CI on the commit it will mark. `release.yml` runs only on pushes to `main`, so the tag starts no release; the test workflows do run on it.
+- The tag `v0.1.0` waits for green CI on the commit it will mark; the owner's hands-on test, which it also waited for, is finished. `release.yml` runs only on pushes to `main`, so the tag starts no release; the test workflows do run on it.
 - CI on e20ddd9: `services` (all nine jobs) and `msrv` passed. `ci` passed every test and failed only in the ledger check, because the checkout held one commit; it now fetches the history. `platforms` failed on Linux; the log needs a login, but `two_competing_processes_apply_once` failed 4 times in 300 runs here, with the exit code 8 that D1 asks for, and now allows it. macOS stopped with a GitHub server error.
 - CI on cdeb169, on `main`: all 14 jobs in `ci`, `msrv`, `services` and `platforms` passed, and `release` was skipped as intended. That closed rows 09, 19, 20, 21 and 31.
 - CI on e684e32, a documents-only commit: `ci` failed only in the ledger check, because a semicolon touched a commit hash. The check now accepts punctuation: `ledger::a_commit_is_found_next_to_punctuation`. The macOS job was cancelled before its first step.
-- The owner finished every step of `TRY_IT.md` on MySQL on 2026-12-25. Each result was checked in the database.
+- The owner finished every step of `TRY_IT.md` on MySQL and then on PostgreSQL on 2026-12-25, and the app answered `/health` on both. After each command the tables, columns, keys and history were checked with the database's own client. The one bug it found is the missing MySQL foreign key above.
 - CI on 30d736a: `ci`, `msrv`, all nine `services` jobs, and Linux and Windows passed. The macOS job never started: GitHub reported "The job was not acquired by Runner of type hosted even after multiple attempts" and a shortage of macOS machines. It counts as not run, not as green.
-- [How to update Migrater](../UPDATING.md) now holds the steps for every change, for people and AI models.
+- [How to update Migrater](../UPDATING.md) now holds the steps for every change, for people and AI models. Its gate commands were run exactly as written on 806a565 and passed.
 - Row 32 is the only one left. It waits for the owner.
 
 ## Verified so far
