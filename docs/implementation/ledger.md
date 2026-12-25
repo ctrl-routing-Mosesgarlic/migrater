@@ -5,13 +5,13 @@ The [ordered checklist](../MIGRATER_IMPLEMENTATION_GUIDE.md#15-ordered-build-che
 | Unit | Scope | Status | Evidence | Tests added |
 |---|---|---|---|---|
 | crate: migrater-schema | crates/migrater-schema | done | R11 gate @ e07f829 | validate, canonical, types, doctests |
-| crate: migrater-core | crates/migrater-core | in-progress | R11 gate @ e07f829; item 09 passed locally, waiting for CI | config, planning, checksum, sources, fresh, guard, secret, version, run |
+| crate: migrater-core | crates/migrater-core | done | R11 gate @ cdeb169 and CI on it | config, planning, checksum, sources, fresh, guard, secret, version, run |
 | crate: migrater-macros | crates/migrater-macros | done | R11 gate @ e07f829 | ui: 3 pass, 16 compile-fail cases pinned |
-| crate: migrater-sql | crates/migrater-sql | in-progress | R11 gate @ e07f829; items 19 and 20 passed locally, waiting for CI | sqlite (8), postgres (3), mysql (2), dispatch, splitter |
-| crate: migrater-nosql | crates/migrater-nosql | in-progress | R11 gate @ e07f829; item 21 passed locally, waiting for CI | tests/mongodb.rs, render::index_keys_keep_their_order |
+| crate: migrater-sql | crates/migrater-sql | done | R11 gate @ cdeb169 and CI on it | sqlite (8), postgres (3), mysql (2), dispatch, splitter |
+| crate: migrater-nosql | crates/migrater-nosql | done | R11 gate @ cdeb169 and CI on it | tests/mongodb.rs, render::index_keys_keep_their_order |
 | crate: migrater | crates/migrater | done | R11 gate @ e07f829 | lifecycle (16), features (2), runner::args, doctests |
 | crate: migrater-cli | crates/migrater-cli | in-progress | R11 gate @ e07f829; item 32 waits for the first release | cli (18), native (3), services (2), install, launcher, registry_file, templates |
-| crate: migrater-testkit | crates/migrater-testkit | in-progress | R11 gate @ e07f829; items 19, 20 and 21 passed locally, waiting for CI | services (98), fixtures (3), contracts (22), fsdiff |
+| crate: migrater-testkit | crates/migrater-testkit | done | R11 gate @ cdeb169 and CI on it | services (103), fixtures (3), contracts (22), fsdiff |
 | crate: xtask | crates/xtask | in-progress | R11 gate @ e07f829; `release preflight` waits for item 32 | forbid, boundaries, ledger, contracts |
 | 01 | Bootstrap the workspace and its checks | done | R11 gate @ e07f829 on a clean checkout | xtask forbid/boundaries/ledger/contracts, ADRs 0001-0022, CI workflows |
 | 02 | Capture existing behaviour as fixtures | done | R11 gate @ e07f829 | fixtures/java-forge, fixtures/regressions, contracts (22) |
@@ -21,7 +21,7 @@ The [ordered checklist](../MIGRATER_IMPLEMENTATION_GUIDE.md#15-ordered-build-che
 | 06 | Public domain model | done | R11 gate @ e07f829 | version, name, batch, run, checksum unit tests |
 | 07 | Schema builder | done | R11 gate @ e07f829 | validate::every_incompatible_pair_is_rejected, const_and_runtime_bounds_build_the_same_operation, ui/fail/varchar_zero |
 | 08 | Standalone definitions | done | R11 gate @ e07f829 | tests/sources.rs (4), source::sql, lifecycle::builder_macro_and_toml_agree |
-| 09 | Reproducible identity | in-progress | passed locally, waiting for CI: R11 gate @ e07f829 | checksum::the_checksum_is_the_same_on_every_platform and three more; needs the `platforms` workflow |
+| 09 | Reproducible identity | done | R11 gate @ cdeb169; CI [platforms](https://github.com/ctrl-routing-Mosesgarlic/migrater/actions/runs/51753088692) green on Linux, macOS and Windows | checksum::the_checksum_is_the_same_on_every_platform and three more |
 | 10 | Deterministic planning | done | R11 gate @ e07f829 | tests/planning.rs (7, proptest) |
 | 11 | Typestate | done | R11 gate @ e07f829 | ui/fail: execute_before_plan, plan_runs_once, forged_state |
 | 12 | Asynchronous driver boundary | done | R11 gate @ e07f829 | dispatch::generic_and_dynamic_dispatch_pass_one_contract, ui/fail/tx_outlives_session, services::*::cancellation_stops_at_a_safe_point_and_frees_the_lock, the_lock_is_free_after_a_failure |
@@ -31,9 +31,9 @@ The [ordered checklist](../MIGRATER_IMPLEMENTATION_GUIDE.md#15-ordered-build-che
 | 16 | Rollback and refresh | done | R11 gate @ e07f829 | sqlite::a_rollback_respects_foreign_keys, services::*::rollback_spans_batches_and_a_failing_down_changes_nothing, rollback_refuses_unsafe_plans, one_handle_runs_many_times |
 | 17 | Guarded fresh | done | R11 gate @ e07f829 | install (every guard through the installed binary), services: sqlite_a_failed_fresh_keeps_the_data, fresh_drops_only_managed_objects |
 | 18 | Recoverable non-transactional execution | done | R11 gate @ e07f829 | services::*: an_interrupted_statement_blocks_until_recover, a_crash_before_the_statement_is_resumed, a_crash_outside_the_journal_needs_no_recovery, a_failed_resume_can_be_resumed |
-| 19 | PostgreSQL | in-progress | passed locally, waiting for CI: R11 gate @ e07f829 on 17.11; same suites on 15.19, 16.15, 18.6 and 19rc1 at ee6431b | services::postgres (19), postgres (3), cli services::a_killed_postgres_session_exits_5; needs the five `postgres` jobs |
-| 20 | MySQL | in-progress | passed locally, waiting for CI: R11 gate @ e07f829 on 8.4.11; same suites on 9.7.2 at ee6431b | services::mysql (18, with an_interrupted_fresh_is_finished_by_the_next), mysql (2), cli services::a_killed_mysql_session_exits_5; needs both `mysql` jobs |
-| 21 | Document operations and MongoDB | in-progress | passed locally, waiting for CI: R11 gate @ e07f829 on 8.3.13 | services: both MongoDB suites, lease cases, mongodb_document_seeders_run_once, mongodb_refuses_sql_and_required_transactions_before_writing; needs both `mongodb` jobs |
+| 19 | PostgreSQL | done | R11 gate @ cdeb169; CI [services](https://github.com/ctrl-routing-Mosesgarlic/migrater/actions/runs/51753088547) green on PostgreSQL 15, 16, 17, 18 and 19 | services::postgres (20), postgres (3), cli services::a_killed_postgres_session_exits_5 |
+| 20 | MySQL | done | R11 gate @ cdeb169; CI [services](https://github.com/ctrl-routing-Mosesgarlic/migrater/actions/runs/51753088547) green on MySQL 8.4 and 9 | services::mysql (19, with column_references_are_enforced and an_interrupted_fresh_is_finished_by_the_next), mysql (2), cli services::a_killed_mysql_session_exits_5 |
+| 21 | Document operations and MongoDB | done | R11 gate @ cdeb169; CI [services](https://github.com/ctrl-routing-Mosesgarlic/migrater/actions/runs/51753088547) green on a replica set and a standalone server | services: both MongoDB suites, lease cases, mongodb_document_seeders_run_once, mongodb_refuses_sql_and_required_transactions_before_writing |
 | 22 | Feature isolation | done | R11 gate @ e07f829 | features (2, with a_feature_builds_only_its_own_driver), native::a_native_project_runs_and_names_a_missing_feature, cargo hack powerset |
 | 23 | Native migrations without macros | done | R11 gate @ e07f829 | native (3, with a_prebuilt_runner_needs_no_cargo), cli::a_standalone_project_runs_without_a_compiler, launcher cases |
 | 24 | Derive | done | R11 gate @ e07f829 | ui/pass/derive.rs, ui/fail cases |
@@ -43,7 +43,7 @@ The [ordered checklist](../MIGRATER_IMPLEMENTATION_GUIDE.md#15-ordered-build-che
 | 28 | Seeders | done | R11 gate @ e07f829 | cli: seeders_run_again_only_when_asked, a_seed_failure_after_migrations_keeps_the_migrations; services::mongodb_document_seeders_run_once |
 | 29 | Reporting and failure handling | done | R11 gate @ e07f829 | services::*: a_lost_connection_is_an_ambiguous_outcome, an_unreachable_server_is_a_database_error, an_observer_cannot_change_the_outcome; cli: an_unreachable_server_exits_1, services (2), each_exit_code_comes_from_its_failure |
 | 30 | Adoption | done | R11 gate @ e07f829 | examples (4), docs/user/java-translation.md, cli::baseline_adopts_only_what_it_verified |
-| 31 | Compatibility suite | in-progress | passed locally, waiting for CI: R11 gate @ e07f829 | CI workflows; needs every workflow green on one commit |
+| 31 | Compatibility suite | done | R11 gate @ cdeb169; CI [ci](https://github.com/ctrl-routing-Mosesgarlic/migrater/actions/runs/51753088546), [msrv](https://github.com/ctrl-routing-Mosesgarlic/migrater/actions/runs/51753088598), [services](https://github.com/ctrl-routing-Mosesgarlic/migrater/actions/runs/51753088547) and [platforms](https://github.com/ctrl-routing-Mosesgarlic/migrater/actions/runs/51753088692) all green | all 14 jobs; a missing server URL fails the suite (R9) |
 | 32 | Package and release | in-progress | cargo publish --workspace --dry-run @ a5e995a: 7 crates packaged and verified | waits for the owner: first release of each crate, then trusted publishing |
 
 ## Local environment, 2026-12-25
@@ -52,17 +52,19 @@ The [ordered checklist](../MIGRATER_IMPLEMENTATION_GUIDE.md#15-ordered-build-che
 - Servers: PostgreSQL 15.19, 16.15, 17.11, 18.6 and 19rc1; MySQL 8.4.11 and 9.7.2; MongoDB 8.3.13 as a replica set and standalone.
 - Gate tools from Nix: cargo-nextest 0.9.149, cargo-hack 0.6.46, cargo-deny 0.20.2 (CI pins its versions in `.config/tools.toml`).
 
-## In progress, 2026-12-25
+## Changes after the audit, 2026-12-25
 
-- `make:migration --format rust` left its new file behind when `mod.rs` or `registry.rs` lacked a marker comment, and then pointed to `migrater.toml`. Fixed, with `cli::a_missing_marker_leaves_nothing_behind_and_names_its_file` (row 05). Clippy and the CLI tests passed; the full R11 gate has not run on this change yet.
-- `cargo db migrate status` now suggests `migrate:status`, still with exit code 2: `cli::a_word_after_migrate_suggests_the_real_command` (row 03). Clippy and the CLI tests passed; the full gate has not run on it yet.
+- `make:migration --format rust` left its new file behind when `mod.rs` or `registry.rs` lacked a marker comment, and then pointed to `migrater.toml`. Fixed, with `cli::a_missing_marker_leaves_nothing_behind_and_names_its_file` (row 05).
+- `cargo db migrate status` now suggests `migrate:status`, still with exit code 2: `cli::a_word_after_migrate_suggests_the_real_command` (row 03).
 - The owner's hands-on test on MySQL found that a column's `references` made no foreign key on MySQL 8.4, which ignores the inline form. Fixed: the key is now a clause of its own, and `change_column` refuses a reference it would have dropped. Tests: `services::*::column_references_are_enforced` (row 20), `validate::a_changed_column_cannot_take_a_reference` (row 07).
 - The tag `v0.1.0` waits for green CI on the commit it will mark. `release.yml` runs only on pushes to `main`, so the tag starts no release; the test workflows do run on it.
 - CI on e20ddd9: `services` (all nine jobs) and `msrv` passed. `ci` passed every test and failed only in the ledger check, because the checkout held one commit; it now fetches the history. `platforms` failed on Linux; the log needs a login, but `two_competing_processes_apply_once` failed 4 times in 300 runs here, with the exit code 8 that D1 asks for, and now allows it. macOS stopped with a GitHub server error.
-- Rows 09, 19, 20, 21 and 31 wait for CI on the pushed commit.
+- CI on cdeb169, on `main`: all 14 jobs in `ci`, `msrv`, `services` and `platforms` passed, and `release` was skipped as intended. That closed rows 09, 19, 20, 21 and 31.
+- Row 32 is the only one left. It waits for the owner.
 
 ## Verified so far
 
+- Full R11 gate @ cdeb169, on a clean `git clone`: nextest 242/242 and nothing skipped, and every other step. The script stopped once between nextest and the doctests, on its own disk check, and the remaining steps ran in the same checkout.
 - Full R11 gate @ e07f829, on a clean `git clone`, with `CI=true` and every service suite: nextest 234/234 and nothing skipped, fmt, clippy, doctests, cargo hack, cargo deny, xtask. `cargo hack` runs with `--all-targets` (ADR 0014).
 - Two earlier attempts did not pass. At 0adb511 a real bug failed one test (SQLite contention, row 15). At e07f829 five MongoDB tests timed out while another build stalled the disk; MongoDB logged single `create` commands of up to 57 seconds. The same tests then passed three times, and the whole gate passed.
 - GitHub ran CI on 9e3deac. The audit lists the result.
