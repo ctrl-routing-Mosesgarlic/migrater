@@ -754,6 +754,34 @@ fn a_standalone_project_runs_without_a_compiler() {
         .success();
 }
 
+// `migrate status` is a natural slip for `migrate:status`; still exit 2.
+#[test]
+fn a_word_after_migrate_suggests_the_real_command() {
+    let dir = tempfile::tempdir().unwrap();
+    let stderr = |args: &[&str]| {
+        let output = db(dir.path()).args(args).output().unwrap();
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert!(output.stdout.is_empty(), "{args:?}");
+        String::from_utf8(output.stderr).unwrap()
+    };
+    for word in ["status", "rollback", "refresh", "fresh", "validate"] {
+        let tip = format!("did you mean `migrate:{word}`?");
+        for args in [
+            vec!["db", "migrate", word],
+            vec!["migrate", "--connection", "mysql", word, "--confirm"],
+        ] {
+            let text = stderr(&args);
+            assert!(text.contains(&tip), "{args:?}: {text}");
+            assert!(text.contains(&format!("unexpected argument '{word}'")));
+        }
+    }
+    // Only for a real command, and only after `migrate`.
+    for args in [["migrate", "nonsense"], ["migrate:status", "fresh"]] {
+        let text = stderr(&args);
+        assert!(!text.contains("did you mean"), "{args:?}: {text}");
+    }
+}
+
 // A runner file without its marker comments: nothing is created or changed,
 // and the message names that file, not migrater.toml.
 #[test]

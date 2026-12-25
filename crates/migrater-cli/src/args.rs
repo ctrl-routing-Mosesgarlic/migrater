@@ -2,7 +2,8 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-use clap::{Args, Parser, Subcommand, ValueEnum};
+use clap::error::{ContextKind, ContextValue};
+use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
 
 #[derive(Debug, Parser, PartialEq, Eq)]
 #[command(
@@ -217,7 +218,24 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Cli, clap::Erro
     if args.get(1).is_some_and(|arg| arg == SUBCOMMAND) {
         args.remove(1);
     }
-    Cli::try_parse_from(args)
+    Cli::try_parse_from(&args).map_err(|error| suggest(error, &args))
+}
+
+/// `migrate status` instead of `migrate:status`: names the real command.
+fn suggest(mut error: clap::Error, args: &[OsString]) -> clap::Error {
+    let Some(ContextValue::String(word)) = error.get(ContextKind::InvalidArg) else {
+        return error;
+    };
+    let name = format!("migrate:{word}");
+    let after_migrate = args
+        .iter()
+        .take_while(|arg| *arg != word.as_str())
+        .any(|arg| arg == "migrate");
+    if after_migrate && Cli::command().find_subcommand(&name).is_some() {
+        let tip = format!("did you mean `{name}`?").into();
+        error.insert(ContextKind::Suggested, ContextValue::StyledStrs(vec![tip]));
+    }
+    error
 }
 
 impl Command {
