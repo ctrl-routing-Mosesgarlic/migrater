@@ -30,7 +30,7 @@ Work on `implementation`. Files you did not make stay out of your commits: name 
 2. Make the change.
 3. See the same test pass.
 
-Anything that touches a database needs a test on real servers, on every backend it can affect. Put it in `crates/migrater-testkit/tests/services.rs`, where one case runs on all of them.
+Anything that touches a database needs a test on real servers, on every backend it can affect. Put it in `crates/migrater-testkit/tests/services.rs`, where one case runs on all of them. Connect as an ordinary account, never as an administrator: `root` hid MySQL error 1419 from every test until 2026-12-25.
 
 ## 3. Write it down
 

@@ -23,46 +23,26 @@ pub(crate) async fn table_exists(conn: &mut MySqlConnection, table: &str) -> Out
     Ok(found > 0)
 }
 
-/// Creates the bookkeeping tables under the named lock. Every MySQL DDL
-/// statement commits on its own (D14), so each runs alone; the meta row is
-/// written last, so a crash leaves no meta row and the next run finishes
-/// the tables that are missing.
+/// Creates or upgrades the bookkeeping tables under the named lock. Every
+/// MySQL DDL statement commits on its own (D14), so each runs alone, and
+/// one whose effect is already there is skipped. Each internal migration
+/// writes its meta row last, so a run stopped anywhere is finished by the
+/// next one.
 pub(crate) async fn bookkeeping(conn: &mut MySqlConnection) -> Outcome<()> {
+    let mut found = 0;
     if table_exists(conn, "_migrater_meta").await? {
-        let found: Option<i64> =
-            sqlx::query_scalar("SELECT CAST(MAX(internal_version) AS SIGNED) FROM _migrater_meta")
-                .fetch_one(&mut *conn)
-                .await
-                .classified()?;
-        if let Some(found) = found {
-            return bookkeeping::check_known(found, bookkeeping::MYSQL);
-        }
+        found = sqlx::query_scalar::<_, Option<i64>>(
+            "SELECT CAST(MAX(internal_version) AS SIGNED) FROM _migrater_meta",
+        )
+        .fetch_one(&mut *conn)
+        .await
+        .classified()?
+        .unwrap_or(0);
     }
-    for internal in bookkeeping::MYSQL {
+    bookkeeping::check_known(found, bookkeeping::MYSQL)?;
+    for internal in bookkeeping::MYSQL.iter().filter(|i| i.version > found) {
         for statement in crate::split_statements(internal.up, migrater_schema::Backend::Mysql) {
-            let upper = statement.to_ascii_uppercase();
-            let target = statement.split_whitespace().nth(
-                if upper.starts_with("CREATE TABLE") || upper.starts_with("CREATE TRIGGER") {
-                    2
-                } else {
-                    usize::MAX
-                },
-            );
-            let exists = match target {
-                Some(name) if upper.starts_with("CREATE TABLE") => table_exists(conn, name).await?,
-                Some(name) => {
-                    let found: i64 = sqlx::query_scalar(
-                        "SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema = DATABASE() AND trigger_name = ?",
-                    )
-                    .bind(name)
-                    .fetch_one(&mut *conn)
-                    .await
-                    .classified()?;
-                    found > 0
-                }
-                None => false,
-            };
-            if !exists {
+            if !in_place(conn, &statement).await? {
                 sqlx::raw_sql(AssertSqlSafe(statement))
                     .execute(&mut *conn)
                     .await
@@ -73,9 +53,52 @@ pub(crate) async fn bookkeeping(conn: &mut MySqlConnection) -> Outcome<()> {
     Ok(())
 }
 
+/// Whether an internal statement's effect is already there. Inserts are
+/// written to be safe to repeat.
+async fn in_place(conn: &mut MySqlConnection, statement: &str) -> Outcome<bool> {
+    let words: Vec<&str> = statement
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("--"))
+        .flat_map(str::split_whitespace)
+        .take(6)
+        .collect();
+    match words[..] {
+        ["CREATE", "TABLE", table, ..] => table_exists(conn, table).await,
+        ["ALTER", "TABLE", table, "ADD", "COLUMN", column] => {
+            let found: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ?",
+            )
+            .bind(table)
+            .bind(column)
+            .fetch_one(&mut *conn)
+            .await
+            .classified()?;
+            Ok(found > 0)
+        }
+        // MySQL shows a trigger only to an account that may drop it. One
+        // that stays only refuses what the seal refuses as well.
+        ["DROP", "TRIGGER", trigger] => {
+            let found: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema = DATABASE() AND trigger_name = ?",
+            )
+            .bind(trigger)
+            .fetch_one(&mut *conn)
+            .await
+            .classified()?;
+            Ok(found == 0)
+        }
+        ["INSERT", "INTO", ..] => Ok(false),
+        _ => Err(format!("unexpected internal statement: {statement}").into()),
+    }
+}
+
 pub(crate) async fn snapshot(conn: &mut MySqlConnection, project: &str) -> Outcome<Snapshot> {
-    if !table_exists(conn, "_migrater_history").await? {
-        return Ok(Snapshot::default());
+    // The tables are created one by one (D14). Until both are there, no run
+    // has recorded anything.
+    for table in ["_migrater_history", "_migrater_journal"] {
+        if !table_exists(conn, table).await? {
+            return Ok(Snapshot::default());
+        }
     }
     let rows = sqlx::query(
         "SELECT version, CAST(name AS CHAR) AS name, CAST(checksum AS CHAR) AS checksum,
@@ -283,6 +306,8 @@ async fn objects_changed(
     Ok(())
 }
 
+/// Appends one row and seals it. The caller provides the transaction, so no
+/// row is ever left unsealed.
 pub(crate) async fn journal(
     conn: &mut MySqlConnection,
     project: &str,
@@ -304,6 +329,14 @@ pub(crate) async fn journal(
     .bind(phase)
     .bind(result)
     .bind(entry.detail.as_deref())
+    .execute(&mut *conn)
+    .await
+    .classified()?;
+    // From here on InnoDB refuses to change or delete the row (ADR 0023).
+    sqlx::query(
+        "INSERT INTO _migrater_journal_seals (journal_id, seal)
+         SELECT id, seal FROM _migrater_journal WHERE id = LAST_INSERT_ID()",
+    )
     .execute(&mut *conn)
     .await
     .classified()?;

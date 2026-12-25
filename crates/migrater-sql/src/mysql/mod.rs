@@ -180,6 +180,22 @@ impl MysqlSession {
     fn run_id(&self) -> String {
         self.owner.clone().unwrap_or_else(|| "unlocked".into())
     }
+
+    /// Ends the transaction around one bookkeeping write.
+    async fn finish(&mut self, written: Outcome<()>) -> Outcome<()> {
+        let end = if written.is_ok() {
+            "COMMIT"
+        } else {
+            "ROLLBACK"
+        };
+        let ended = sqlx::raw_sql(end)
+            .execute(&mut self.conn)
+            .await
+            .classified();
+        // The write's own error is the one worth reporting.
+        written?;
+        ended.map(|_| ())
+    }
 }
 
 impl HistoryStore for MysqlSession {
@@ -193,20 +209,8 @@ impl HistoryStore for MysqlSession {
             .execute(&mut self.conn)
             .await
             .classified()?;
-        match store::record(&mut self.conn, &self.project, &run_id, change).await {
-            Ok(()) => sqlx::raw_sql("COMMIT")
-                .execute(&mut self.conn)
-                .await
-                .classified()
-                .map(|_| ()),
-            Err(error) => {
-                sqlx::raw_sql("ROLLBACK")
-                    .execute(&mut self.conn)
-                    .await
-                    .classified()?;
-                Err(error)
-            }
-        }
+        let written = store::record(&mut self.conn, &self.project, &run_id, change).await;
+        self.finish(written).await
     }
 
     async fn seeds(&mut self) -> Outcome<Vec<SeedRecord>> {
@@ -220,7 +224,12 @@ impl HistoryStore for MysqlSession {
 
 impl JournalStore for MysqlSession {
     async fn journal(&mut self, entry: &JournalEntry) -> Outcome<()> {
-        store::journal(&mut self.conn, &self.project, entry).await
+        sqlx::raw_sql("START TRANSACTION")
+            .execute(&mut self.conn)
+            .await
+            .classified()?;
+        let written = store::journal(&mut self.conn, &self.project, entry).await;
+        self.finish(written).await
     }
 }
 

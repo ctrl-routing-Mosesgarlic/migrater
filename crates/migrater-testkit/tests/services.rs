@@ -66,19 +66,36 @@ async fn fixture(backend: Backend, service: &str) -> Option<Fixture> {
             conn.close().await.unwrap();
         }
         Backend::Mysql => {
+            // An ordinary account, with rights on its own database only and
+            // the binary log on: administrators hide error 1419 (ADR 0023).
             let mut conn = sqlx::MySqlConnection::connect(&base).await.unwrap();
-            sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE DATABASE {name}")))
-                .execute(&mut conn)
-                .await
-                .unwrap();
+            let (log, trust): (i64, i64) = sqlx::query_as(
+                "SELECT CAST(@@log_bin AS SIGNED), CAST(@@log_bin_trust_function_creators AS SIGNED)",
+            )
+            .fetch_one(&mut conn)
+            .await
+            .unwrap();
+            assert_eq!((log, trust), (1, 0), "the server hides error 1419");
+            sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+                "CREATE DATABASE {name}; DROP USER IF EXISTS '{name}'@'%'; CREATE USER '{name}'@'%' IDENTIFIED BY 'ordinary-91'; GRANT ALL PRIVILEGES ON {name}.* TO '{name}'@'%'"
+            )))
+            .execute(&mut conn)
+            .await
+            .unwrap();
             conn.close().await.unwrap();
         }
         _ => {}
     }
+    let mut url = replace_database(&base, &name);
+    if backend == Backend::Mysql {
+        let (scheme, rest) = url.split_once("://").unwrap();
+        let server = rest.rsplit_once('@').map_or(rest, |(_, server)| server);
+        url = format!("{scheme}://{name}:ordinary-91@{server}");
+    }
     Some(Fixture {
         backend,
         service: service.to_owned(),
-        url: replace_database(&base, &name),
+        url,
         project,
         _dir: None,
     })

@@ -33,10 +33,6 @@ CREATE TABLE _migrater_journal (
            (phase = 'outcome' AND result IS NOT NULL AND result IN ('ok','failed','ambiguous'))),
     UNIQUE (project, run_id, version, direction, step, phase)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-CREATE TRIGGER _migrater_journal_no_update BEFORE UPDATE ON _migrater_journal
-    FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'journal is append-only';
-CREATE TRIGGER _migrater_journal_no_delete BEFORE DELETE ON _migrater_journal
-    FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'journal is append-only';
 CREATE TABLE _migrater_objects (
     project VARCHAR(63) NOT NULL,
     kind VARCHAR(16) NOT NULL,

@@ -64,6 +64,10 @@ The [ordered checklist](../MIGRATER_IMPLEMENTATION_GUIDE.md#15-ordered-build-che
 - The owner finished every step of `TRY_IT.md` on MySQL and then on PostgreSQL on 2026-12-25, and the app answered `/health` on both. After each command the tables, columns, keys and history were checked with the database's own client. The one bug it found is the missing MySQL foreign key above.
 - CI on 30d736a: `ci`, `msrv`, all nine `services` jobs, and Linux and Windows passed. The macOS job never started: GitHub reported "The job was not acquired by Runner of type hosted even after multiple attempts" and a shortage of macOS machines. It counts as not run, not as green.
 - [How to update Migrater](../UPDATING.md) now holds the steps for every change, for people and AI models. Its gate commands were run exactly as written on 806a565 and passed.
+- CI on 8e0cef2: 13 of 14 jobs passed. The macOS job again got no machine from GitHub.
+- Error 1419: with the binary log on, an ordinary MySQL account could not run its first migration, because Migrater's own triggers were refused. Reproduced on 8.4.11 and fixed without triggers (ADR 0023). A first step stopped after any statement is finished by the next run, also on tables an older version left. Tests: `migrater-sql/tests/mysql.rs` (6 new), `cli services::an_ordinary_mysql_account_migrates_and_rolls_back`, and all MySQL cases of the contract suite now run as an ordinary account (row 20).
+- Found on the way: SQLx was built without TLS, although ADR 0008 asks for rustls. A MySQL password account could not log in unless the server had its password cached, and remote PostgreSQL and MySQL connections failed. Fixed, with `an_ordinary_password_account_logs_in` (row 20) and `remote_connections_have_tls` (row 19).
+- Rows 19 and 20 stay `done` on the proof they name. These changes have passed locally on PostgreSQL 17.11 and MySQL 8.4.11 and 9.7.2, and wait for CI.
 - Row 32 is the only one left. It waits for the owner.
 
 ## Verified so far

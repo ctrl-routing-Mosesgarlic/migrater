@@ -25,11 +25,19 @@ pub const POSTGRES: &[Internal] = &[Internal {
 }];
 
 #[cfg(feature = "mysql")]
-pub const MYSQL: &[Internal] = &[Internal {
-    version: 1,
-    up: include_str!("../contracts/history/mysql/0001_bookkeeping.up.sql"),
-    down: include_str!("../contracts/history/mysql/0001_bookkeeping.down.sql"),
-}];
+pub const MYSQL: &[Internal] = &[
+    Internal {
+        version: 1,
+        up: include_str!("../contracts/history/mysql/0001_bookkeeping.up.sql"),
+        down: include_str!("../contracts/history/mysql/0001_bookkeeping.down.sql"),
+    },
+    // Keeps the journal append-only without triggers (ADR 0023).
+    Internal {
+        version: 2,
+        up: include_str!("../contracts/history/mysql/0002_journal_seal.up.sql"),
+        down: include_str!("../contracts/history/mysql/0002_journal_seal.down.sql"),
+    },
+];
 
 /// The newest internal version this build knows.
 pub fn latest(internal: &[Internal]) -> i64 {

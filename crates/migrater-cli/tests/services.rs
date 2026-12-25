@@ -35,7 +35,7 @@ fn project(dir: &Path, backend: &str, slow: &str) {
     std::fs::create_dir_all(&migrations).unwrap();
     std::fs::write(
         migrations.join("20261217000100_slow.up.sql"),
-        format!("-- migrater: transaction = \"disabled\"\nCREATE TABLE first (id INT);\n{slow};\n"),
+        format!("-- migrater: transaction = \"disabled\"\n-- migrater: owns = [\"table:first\"]\nCREATE TABLE first (id INT);\n{slow};\n"),
     )
     .unwrap();
     std::fs::write(
@@ -106,17 +106,49 @@ async fn a_killed_postgres_session_exits_5() {
     admin.close().await.unwrap();
 }
 
+/// A new MySQL database and the URL of an account with rights on it alone.
+async fn ordinary(admin: &mut sqlx::MySqlConnection, base: &str, name: &str) -> String {
+    sqlx::raw_sql(AssertSqlSafe(format!(
+        "DROP DATABASE IF EXISTS {name}; CREATE DATABASE {name}; DROP USER IF EXISTS '{name}'@'%'; CREATE USER '{name}'@'%' IDENTIFIED BY 'ordinary-91'; GRANT ALL PRIVILEGES ON {name}.* TO '{name}'@'%'"
+    )))
+    .execute(admin)
+    .await
+    .unwrap();
+    let (scheme, rest) = base.split_once("://").unwrap();
+    let server = rest.rsplit_once('@').map_or(rest, |(_, server)| server);
+    let host = server.split_once('/').map_or(server, |(host, _)| host);
+    format!("{scheme}://{name}:ordinary-91@{host}/{name}")
+}
+
+// Error 1419: the commands an ordinary account runs first, through the binary.
+#[tokio::test]
+async fn an_ordinary_mysql_account_migrates_and_rolls_back() {
+    let Some(base) = server("MIGRATER_TEST_MYSQL_URL") else {
+        return;
+    };
+    let mut admin = sqlx::MySqlConnection::connect(&base).await.unwrap();
+    let url = ordinary(&mut admin, &base, "cli_ordinary").await;
+    let dir = tempfile::tempdir().unwrap();
+    project(dir.path(), "mysql", "SELECT 1");
+    for args in [
+        &["migrate:status"][..],
+        &["migrate"],
+        &["migrate:rollback", "--confirm"],
+        &["migrate"],
+        &["migrate:fresh", "--confirm"],
+    ] {
+        check(&db(dir.path(), &url).args(args).output().unwrap(), 0, "");
+    }
+    admin.close().await.unwrap();
+}
+
 #[tokio::test]
 async fn a_killed_mysql_session_exits_5() {
     let Some(base) = server("MIGRATER_TEST_MYSQL_URL") else {
         return;
     };
     let mut admin = sqlx::MySqlConnection::connect(&base).await.unwrap();
-    sqlx::raw_sql("DROP DATABASE IF EXISTS cli_ambiguous; CREATE DATABASE cli_ambiguous")
-        .execute(&mut admin)
-        .await
-        .unwrap();
-    let url = format!("{}/cli_ambiguous", base.rsplit_once('/').unwrap().0);
+    let url = ordinary(&mut admin, &base, "cli_ambiguous").await;
     let dir = tempfile::tempdir().unwrap();
     project(dir.path(), "mysql", "DO SLEEP(60)");
     let child = db(dir.path(), &url).arg("migrate").spawn().unwrap();

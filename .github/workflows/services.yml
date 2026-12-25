@@ -55,6 +55,8 @@ jobs:
         with:
           toolchain: "1.100.1"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # These run as an ordinary account with the binary log on, and fail on
+      # a server set up to hide error 1419 (ADR 0023).
       - run: cargo test --locked -p migrater-testkit --all-features --test services -- mysql
       - run: cargo test --locked -p migrater-sql --all-features --test mysql
       - run: cargo test --locked -p migrater-cli --test services -- mysql

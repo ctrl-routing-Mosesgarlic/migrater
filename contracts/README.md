@@ -13,6 +13,7 @@ Run `cargo xtask contracts` from the Migrater workspace. It runs the [integratio
 | [Runner protocol](runner-protocol.v1.md), [request](runner-request.v1.schema.json) and [frames](runner-frame.v1.schema.json) | Depth, protocol, request shape, frame order and terminal status |
 | [Execution policy](execution.v1.toml) | Destructive command classification and permitted retry units. Only mutating recovery modes are destructive |
 | [Bookkeeping v1](history/sqlite/0001_bookkeeping.up.sql) and [inverse](history/sqlite/0001_bookkeeping.down.sql) | Real SQLite tables, inventory, journal, constraints, round trips and transaction visibility |
+| [MySQL bookkeeping](history/mysql/0001_bookkeeping.up.sql) and [journal seal](history/mysql/0002_journal_seal.up.sql) | On real servers, by `crates/migrater-sql/tests/mysql.rs`: an ordinary account, every interrupted first step, upgrades and refused changes (ADR 0023) |
 | [MongoDB expiry expression](mongodb-takeover.v1.json) | Predicate structure only. Server behaviour belongs to item 21 |
 
 Version 1 is the only input version currently exercised. Schemas describe structure. Cross-file identity, dependency checks and execution policy require Rust checks too. The fixture digest detects edits within this suite. It does not define the portable operation encoding due at item 09. There is no public format compatibility claim yet.
