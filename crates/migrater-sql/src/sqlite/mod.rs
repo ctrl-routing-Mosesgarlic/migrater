@@ -339,11 +339,16 @@ impl Session for SqliteSession {
 
     async fn lock(&mut self, owner: &RunId, policy: &LockPolicy) -> Outcome<LockOutcome> {
         let started = Instant::now();
-        self.bookkeeping().await?;
+        self.bookkeeping()
+            .await
+            .map_err(|e| contended(e, started))?;
         self.lease = policy.lease;
         loop {
-            if store::try_lease(&mut self.conn, &self.project, owner.as_str(), policy.lease).await?
-            {
+            let taken =
+                store::try_lease(&mut self.conn, &self.project, owner.as_str(), policy.lease)
+                    .await
+                    .map_err(|e| contended(e, started))?;
+            if taken {
                 self.owner = Some(owner.as_str().to_owned());
                 return Ok(LockOutcome {
                     waited: started.elapsed(),
@@ -366,10 +371,12 @@ impl Session for SqliteSession {
     /// `IMMEDIATE` takes the write lock now. `DEFERRED` would let two
     /// runners read the same history and fail only when the second writes.
     async fn begin(&mut self) -> Outcome<SqliteTx<'_>> {
+        let started = Instant::now();
         sqlx::raw_sql("BEGIN IMMEDIATE")
             .execute(&mut self.conn)
             .await
-            .classified()?;
+            .classified()
+            .map_err(|e| contended(e, started))?;
         Ok(SqliteTx {
             run_id: self.owner.clone().unwrap_or_else(|| "unlocked".into()),
             conn: &mut self.conn,
@@ -413,6 +420,15 @@ pub struct SqliteTx<'s> {
     project: &'s str,
     run_id: String,
     busy_timeout: Duration,
+}
+
+/// `SQLITE_BUSY` before a transaction starts means another connection held
+/// the database for the whole busy timeout, and nothing was written.
+fn contended(error: DriverError, started: Instant) -> DriverError {
+    match error.downcast_ref::<sqlx::Error>() {
+        Some(cause) if is_busy(cause) => Box::new(LockBusy(started.elapsed())),
+        _ => error,
+    }
 }
 
 fn is_busy(error: &sqlx::Error) -> bool {

@@ -116,6 +116,24 @@ fn a_native_project_runs_and_names_a_missing_feature() {
     let (code, _, stderr) = db(&dir, &["--config", "postgres.toml", "migrate"]);
     assert_eq!(code, 7, "{stderr}");
     assert!(stderr.contains("`postgres` feature"), "{stderr}");
+    // For people: the error once, on stderr, and nothing that sounds like
+    // success on stdout.
+    let output = Command::new(env!("CARGO_BIN_EXE_cargo-db"))
+        .args(["--config", "postgres.toml", "migrate"])
+        .current_dir(&dir)
+        .env("CARGO_TARGET_DIR", workspace().join("target/fixture-build"))
+        .env_remove("MIGRATER_CONFIG")
+        .env_remove("MIGRATER_RUNNER_DEPTH")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(7));
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr)
+            .matches("`postgres` feature")
+            .count(),
+        1
+    );
 }
 
 #[test]

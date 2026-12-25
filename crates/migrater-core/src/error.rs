@@ -67,7 +67,7 @@ pub enum Error {
         backend: Backend,
     },
     #[error(
-        "`{migration}` requires a transaction, but {operation} cannot run inside one on {backend}; set `transaction = \"preferred\"` to journal it"
+        "`{migration}` requires a transaction, but {operation} cannot run inside one on {backend}; to journal it instead, set `transaction = \"preferred\"`, or in Rust leave out `transactional`"
     )]
     TransactionRequired {
         migration: String,

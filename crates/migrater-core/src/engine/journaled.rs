@@ -229,12 +229,8 @@ fn ambiguous(job: &Job<'_>, step: u32, source: DriverError) -> Error {
     }
 }
 
-/// The statement ran, but recording it failed. Without a connection nobody
-/// can say what the journal holds.
+/// The statement ran, but recording that failed: its intent stays open, so
+/// the next run needs `recover`, whatever the reason was.
 fn unrecorded(job: &Job<'_>, step: u32, error: DriverError) -> Error {
-    if error.is::<ConnectionLost>() {
-        ambiguous(job, step, error)
-    } else {
-        Error::Driver(error)
-    }
+    ambiguous(job, step, error)
 }

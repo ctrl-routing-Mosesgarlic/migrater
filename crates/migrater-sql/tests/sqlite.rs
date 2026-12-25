@@ -410,3 +410,37 @@ async fn a_rollback_respects_foreign_keys() {
         1
     );
 }
+
+// D20: a database another connection keeps locked is contention (exit 4),
+// not a database error: nothing was written, so running again is safe.
+#[tokio::test]
+async fn a_database_locked_by_someone_else_is_contention() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.db");
+    run(&path, "CREATE TABLE theirs (id INTEGER)").await;
+    let mut other = SqliteConnectOptions::new()
+        .filename(&path)
+        .connect()
+        .await
+        .unwrap();
+    sqlx::raw_sql("BEGIN IMMEDIATE")
+        .execute(&mut other)
+        .await
+        .unwrap();
+    let driver = Sqlite::file(&path).busy_timeout(std::time::Duration::from_millis(100));
+    let snapshot = driver.read_snapshot().await.unwrap();
+    let (mut up, mut down) = (Schema::default(), Schema::default());
+    up.create_table("users", |t| t.id()).unwrap();
+    down.drop_table("users").unwrap();
+    let users = migration(20_260_101_000_001, "users", up, down);
+    let error = Migrator::new(Registry::default().with(users), driver, snapshot)
+        .validate()
+        .unwrap()
+        .plan()
+        .unwrap()
+        .execute()
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind(), FailureKind::Contention, "{error:?}");
+    other.close().await.unwrap();
+}

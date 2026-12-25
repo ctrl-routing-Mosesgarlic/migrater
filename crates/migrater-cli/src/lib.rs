@@ -86,7 +86,9 @@ async fn dispatch(context: &Context<'_>, command: &Command) -> migrater::Result<
         && config.runner.is_some()
     {
         let outcome = launcher::launch(&config, command.name(), &command.arguments())?;
-        if outcome.steps.is_empty() {
+        // The runner has already explained a failure on stderr.
+        let succeeded = outcome.code == 0;
+        if succeeded && outcome.steps.is_empty() {
             context.printer.say("Nothing to do.");
         }
         for step in &outcome.steps {
@@ -99,7 +101,7 @@ async fn dispatch(context: &Context<'_>, command: &Command) -> migrater::Result<
                 step.name
             ));
         }
-        for note in &outcome.notes {
+        for note in outcome.notes.iter().filter(|_| succeeded) {
             context.printer.say(note);
         }
         return Ok(outcome);

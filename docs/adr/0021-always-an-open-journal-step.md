@@ -12,7 +12,7 @@ The journal wrote the outcome of statement *n* and then, separately, the intent 
 - The last outcome is written with the history row, history first where there is no transaction.
 - `recover --resume` uses the same code as a normal run. It writes its own first intent, then closes the steps it took over. When two steps are open for one migration, the earliest decides and both are closed.
 - Statements are counted before the first write with `Driver::preview` and rendered when their turn comes, so `preview` and `Session::statements` must return the same number.
-- Losing the connection after a statement ran, while its outcome is being written, is also an ambiguous outcome (exit 5).
+- If a statement ran but its outcome could not be written, for whatever reason, the result is an ambiguous outcome (exit 5): the open step needs `recover`.
 - Every run gets its own run id, also when one `Database` handle starts several.
 
 ## Consequences
