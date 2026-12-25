@@ -56,3 +56,53 @@ fn each_backend_is_there_exactly_when_its_feature_is() {
         }
     }
 }
+
+/// Which database drivers Cargo would build for a package and features.
+fn drivers(package: &str, arguments: &[&str]) -> Vec<&'static str> {
+    let output = std::process::Command::new(env!("CARGO"))
+        .args(["tree", "--locked", "--prefix", "none", "--edges", "normal"])
+        .args(["--package", package])
+        .args(arguments)
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let tree = String::from_utf8(output.stdout).unwrap();
+    ["mongodb", "sqlx-mysql", "sqlx-postgres", "sqlx-sqlite"]
+        .into_iter()
+        .filter(|driver| {
+            tree.lines()
+                .any(|line| line.starts_with(&format!("{driver} v")))
+        })
+        .collect()
+}
+
+// Item 22: each feature brings its own driver and no other.
+#[test]
+fn a_feature_builds_only_its_own_driver() {
+    let none: [&str; 0] = [];
+    assert_eq!(drivers("migrater", &["--no-default-features"]), none);
+    for (feature, driver) in [
+        ("macros", None),
+        ("sqlite", Some("sqlx-sqlite")),
+        ("postgres", Some("sqlx-postgres")),
+        ("mysql", Some("sqlx-mysql")),
+        ("mongodb", Some("mongodb")),
+    ] {
+        let found = drivers(
+            "migrater",
+            &["--no-default-features", "--features", feature],
+        );
+        assert_eq!(found, driver.into_iter().collect::<Vec<_>>(), "{feature}");
+    }
+    let all = ["mongodb", "sqlx-mysql", "sqlx-postgres", "sqlx-sqlite"];
+    assert_eq!(
+        drivers("migrater-cli", &[]),
+        all,
+        "one install, four drivers"
+    );
+}

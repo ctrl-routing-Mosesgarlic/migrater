@@ -86,6 +86,28 @@ impl RunContext {
         self
     }
 
+    /// The same settings for one more run, with its own run id and start
+    /// time. Journal rows and lock owners are told apart by run id, so two
+    /// runs must never share one.
+    #[must_use]
+    pub fn next_run(&self) -> Self {
+        let mut next = self.clone();
+        next.metadata = RunMetadata {
+            target: self.metadata.target.clone(),
+            ..RunMetadata::default()
+        };
+        next
+    }
+
+    /// Tells the observer. It cannot change the run (item 29): it gets a
+    /// shared reference, returns nothing, and a panic in it stops here.
+    pub(crate) fn emit(&self, event: &crate::Event<'_>) {
+        let call = std::panic::AssertUnwindSafe(|| self.observer.event(event));
+        if std::panic::catch_unwind(call).is_err() {
+            tracing::warn!(?event, "the migration observer panicked; the run continues");
+        }
+    }
+
     #[must_use]
     pub fn with_policy(mut self, policy: ExecutionPolicy) -> Self {
         self.policy = policy;

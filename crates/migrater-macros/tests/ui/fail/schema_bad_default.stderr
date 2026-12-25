@@ -1,0 +1,5 @@
+error: default takes true, false, a whole number, "text" or now
+ --> tests/ui/fail/schema_bad_default.rs:4:29
+  |
+4 |             total: Integer [default(soon)]
+  |                             ^^^^^^^

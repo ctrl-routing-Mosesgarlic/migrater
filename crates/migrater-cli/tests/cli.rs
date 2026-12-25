@@ -585,3 +585,171 @@ fn every_failure_kind_maps_to_its_contract_code() {
         assert_eq!(i64::from(migrater_cli::exit::code(kind)), code, "{kind:?}");
     }
 }
+
+// Item 05: the generated file itself, finished by hand, becomes a plan.
+#[test]
+fn a_finished_draft_plans_and_applies() {
+    let dir = tempfile::tempdir().unwrap();
+    db(dir.path()).arg("init").assert().success();
+    db(dir.path())
+        .args(["make:migration", "create_users"])
+        .assert()
+        .success();
+    let folder = dir.path().join("database/migrations");
+    let path = std::fs::read_dir(folder)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let draft = std::fs::read_to_string(&path).unwrap();
+    let mut finished: String = draft
+        .lines()
+        .filter(|line| {
+            !line.starts_with("draft") && !line.starts_with("up") && !line.starts_with("down")
+        })
+        .map(|line| format!("{line}\n"))
+        .collect();
+    assert_ne!(finished, draft);
+    finished += USERS.split_once("name = \"create_users\"\n").unwrap().1;
+    std::fs::write(&path, finished).unwrap();
+    let applied = report(db(dir.path()).arg("migrate"), 0);
+    assert_eq!(applied["steps"][0]["state"], "applied");
+}
+
+// Item 15: two processes at once; the migration is applied exactly once.
+#[tokio::test]
+async fn two_competing_processes_apply_once() {
+    use sqlx::{ConnectOptions, Connection};
+    let dir = tempfile::tempdir().unwrap();
+    db(dir.path()).arg("init").assert().success();
+    std::fs::write(
+        dir.path()
+            .join("database/migrations/20261217000100_create_users.toml"),
+        USERS,
+    )
+    .unwrap();
+    let start = || {
+        std::process::Command::new(assert_cmd::cargo::cargo_bin("cargo-db"))
+            .arg("migrate")
+            .current_dir(dir.path())
+            .env_remove("MIGRATER_CONFIG")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let children = [start(), start(), start(), start()];
+    let mut succeeded = 0;
+    for child in children {
+        let output = child.wait_with_output().unwrap();
+        // 0: applied, or found nothing to do. 4: another run won the race.
+        let code = output.status.code();
+        assert!(
+            matches!(code, Some(0 | 4)),
+            "{code:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        succeeded += usize::from(code == Some(0));
+    }
+    assert!(succeeded >= 1);
+    let mut conn = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(dir.path().join("var/dev.db"))
+        .connect()
+        .await
+        .unwrap();
+    let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM _migrater_history")
+        .fetch_one(&mut conn)
+        .await
+        .unwrap();
+    conn.close().await.unwrap();
+    assert_eq!(rows, 1);
+}
+
+// Item 29: a server that does not answer is `database` (exit 1), with the
+// diagnostics on stderr and one JSON document on stdout.
+#[test]
+fn an_unreachable_server_exits_1() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("migrater.toml"),
+        "format = 1\nproject = \"shop\"\ndefault_connection = \"remote\"\n[connections.remote]\nbackend = \"mysql\"\nurl_env = \"SHOP_URL\"\nenvironment = \"test\"\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(dir.path().join("database/migrations")).unwrap();
+    std::fs::write(
+        dir.path()
+            .join("database/migrations/20261217000100_create_users.toml"),
+        USERS,
+    )
+    .unwrap();
+    let url = "mysql://root@127.0.0.1:1/shop";
+    db(dir.path())
+        .arg("migrate")
+        .env("SHOP_URL", url)
+        .assert()
+        .code(1)
+        .stdout(predicate::str::is_empty())
+        .stderr(predicate::str::contains("database error"));
+    report(db(dir.path()).arg("migrate").env("SHOP_URL", url), 1);
+}
+
+// Item 28: a deliberate rerun, a changed seeder and a preview.
+#[tokio::test]
+async fn seeders_run_again_only_when_asked() {
+    use sqlx::Connection;
+    let (dir, mut conn) = applied().await;
+    let path = dir.path().join("database/seeders/demo.toml");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let seeder = "format = 1\nname = \"demo\"\ntable = \"users\"\nrows = [{ id = 7 }]\n";
+    std::fs::write(&path, seeder).unwrap();
+    db(dir.path())
+        .args(["seed", "--dry-run"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("demo"));
+    let count = "SELECT COUNT(*) FROM users";
+    let rows: i64 = sqlx::query_scalar(count)
+        .fetch_one(&mut conn)
+        .await
+        .unwrap();
+    assert_eq!(rows, 0, "a preview writes nothing");
+    db(dir.path()).arg("seed").assert().success();
+    std::fs::write(&path, seeder.replace('7', "8")).unwrap();
+    db(dir.path())
+        .arg("seed")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("changed since it was seeded"));
+    db(dir.path()).args(["seed", "--rerun"]).assert().success();
+    let rows: i64 = sqlx::query_scalar(count)
+        .fetch_one(&mut conn)
+        .await
+        .unwrap();
+    assert_eq!(rows, 2);
+    // The same row again: the seeder fails, exit 1, and says it rolled back.
+    db(dir.path())
+        .args(["seed", "--rerun"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("rolled back"));
+    conn.close().await.unwrap();
+}
+
+// Item 23: a standalone project needs no compiler, or anything else on PATH.
+#[test]
+fn a_standalone_project_runs_without_a_compiler() {
+    let dir = tempfile::tempdir().unwrap();
+    db(dir.path()).arg("init").assert().success();
+    std::fs::write(
+        dir.path()
+            .join("database/migrations/20261217000100_create_users.toml"),
+        USERS,
+    )
+    .unwrap();
+    db(dir.path())
+        .arg("migrate")
+        .env("PATH", "")
+        .assert()
+        .success();
+}

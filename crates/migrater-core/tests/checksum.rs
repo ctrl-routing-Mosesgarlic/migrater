@@ -72,3 +72,24 @@ fn a_windows_copy_of_a_file_keeps_its_checksum() {
     assert!(decode_source(b"\xFE\xFF\x00a").is_err());
     assert!(decode_source(b"ok\xFF").is_err());
 }
+
+/// The value every platform must compute (item 09). A change here means
+/// applied migrations everywhere would look edited.
+#[test]
+fn the_checksum_is_the_same_on_every_platform() {
+    let toml = "format = 1\nversion = 20261218000000\nname = \"create_users\"\ndepends_on = [\"base\"]\n[[up]]\nop = \"create_table\"\ntable = \"users\"\ncolumns = [{ name = \"id\", type = \"id\" }, { name = \"email\", type = \"string\", len = 80, required = true }]\n[[down]]\nop = \"drop_table\"\ntable = \"users\"\n";
+    let migration = parse_toml(toml).unwrap();
+    let base = FileMigration {
+        meta: MigrationMeta::new(Version::new(20_261_217_000_000).unwrap(), "base"),
+        ..base("SELECT 1")
+    };
+    let compiled = Registry::default()
+        .with(base)
+        .with(migration)
+        .compile()
+        .unwrap();
+    assert_eq!(
+        compiled[1].checksum().to_string(),
+        "sha256:v1:589e89a8fdf1db7cf5c7ac3c1f2ee590cebbda34094519ea48d95b6779966276"
+    );
+}

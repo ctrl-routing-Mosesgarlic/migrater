@@ -120,7 +120,10 @@ impl Driver for Mysql {
     fn preview(&self, operation: &Operation) -> Outcome<Vec<String>> {
         match operation {
             Operation::Custom { label } => Ok(vec![format!("-- native step `{label}`")]),
-            Operation::RawSql(raw) => Ok(crate::split_statements(&raw.sql)),
+            Operation::RawSql(raw) => Ok(crate::split_statements(
+                &raw.sql,
+                migrater_schema::Backend::Mysql,
+            )),
             operation => Dialect_.render(operation),
         }
     }
@@ -263,7 +266,10 @@ impl Session for MysqlSession {
 
     async fn statements(&mut self, operation: &Operation) -> Outcome<Vec<String>> {
         match operation {
-            Operation::RawSql(raw) => Ok(crate::split_statements(&raw.sql)),
+            Operation::RawSql(raw) => Ok(crate::split_statements(
+                &raw.sql,
+                migrater_schema::Backend::Mysql,
+            )),
             operation => Dialect_.render(operation),
         }
     }

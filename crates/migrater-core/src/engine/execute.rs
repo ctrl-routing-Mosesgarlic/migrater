@@ -3,14 +3,15 @@ use std::time::{Duration, Instant};
 
 use migrater_schema::{Backend, Operation};
 
+use super::journaled::{self, Job};
 use crate::driver::{Capability, DynDriver, DynSession, DynTx};
 use crate::migration::{BoxFuture, CustomContext};
 use crate::observe::Event;
 use crate::plan::Step;
 use crate::report::{StepReport, StepState};
 use crate::{
-    ConnectionLost, Direction, DriverError, Error, ExecutionReport, HistoryChange, JournalEntry,
-    LockBusy, NewRow, Result, RunContext, Snapshot, StepResult, TransactionMode, inventory,
+    Direction, DriverError, Error, ExecutionReport, HistoryChange, JournalEntry, LockBusy, NewRow,
+    Result, RunContext, Snapshot, StepResult, TransactionMode, inventory,
 };
 
 /// One unit of work: a migration in one direction, or a project reset.
@@ -169,7 +170,7 @@ impl Executor<'_> {
         closed?;
         report.duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         let batch = report.batch;
-        self.context.observer.event(&Event::Committed { batch });
+        self.context.emit(&Event::Committed { batch });
         Ok(report)
     }
 
@@ -188,7 +189,7 @@ impl Executor<'_> {
                 Ok(busy) => Error::LockTimeout { waited: busy.0 },
                 Err(error) => Error::Driver(error),
             })?;
-        self.context.observer.event(&Event::LockAcquired {
+        self.context.emit(&Event::LockAcquired {
             waited: lock.waited,
         });
         let result = self.under_lock(session, works, modes, planned_from).await;
@@ -287,7 +288,9 @@ impl Executor<'_> {
                 Ok(reports)
             }
             Err(error) => {
-                tx.rollback().await.map_err(Error::Driver)?;
+                // Report the cause. If the rollback fails too, the
+                // connection is gone and the server rolls back.
+                let _ = tx.rollback().await;
                 Err(error)
             }
         }
@@ -295,8 +298,7 @@ impl Executor<'_> {
 
     async fn in_transaction(&self, tx: &mut dyn DynTx, work: &Work) -> Result<StepReport> {
         let started = Instant::now();
-        let observer = &self.context.observer;
-        observer.event(&Event::StepStarted {
+        self.context.emit(&Event::StepStarted {
             name: work.name(),
             direction: work.direction(),
         });
@@ -341,155 +343,38 @@ impl Executor<'_> {
         tx.journal(&intent.outcome(StepResult::Ok))
             .await
             .map_err(Error::Driver)?;
-        observer.event(&Event::StepFinished {
+        self.context.emit(&Event::StepFinished {
             name: work.name(),
             duration: elapsed,
         });
         Ok(self.step_report(work, elapsed))
     }
 
-    /// D9: intent, exactly one statement, outcome. The last outcome and the
-    /// history row share one small transaction.
     async fn journaled(&self, session: &mut dyn DynSession, work: &Work) -> Result<StepReport> {
         let started = Instant::now();
-        let observer = &self.context.observer;
-        let run_id = &self.context.metadata.run_id;
-        let backend = self.driver.backend();
-        observer.event(&Event::StepStarted {
+        self.context.emit(&Event::StepStarted {
             name: work.name(),
             direction: work.direction(),
         });
-        let mut units: Vec<(usize, Unit)> = Vec::new();
-        for (position, operation) in work.operations().iter().enumerate() {
-            match (self.driver.capability(operation), operation) {
-                (Capability::Skip, _) => {}
-                (_, Operation::Custom { label }) => {
-                    units.push((position, Unit::Custom(label.clone())))
-                }
-                _ => {
-                    let statements =
-                        session
-                            .statements(operation)
-                            .await
-                            .map_err(|source| Error::Operation {
-                                migration: work.name().to_owned(),
-                                operation: position + 1,
-                                source,
-                            })?;
-                    units.extend(statements.into_iter().map(|sql| (position, Unit::Sql(sql))));
-                }
-            }
-        }
-        let total = units.len();
-        let mut step: u32 = 0;
-        for (index, (position, unit)) in units.iter().enumerate() {
-            step += 1;
-            let detail = format!(
-                "{} (operation {})",
-                work.operations()[*position].kind(),
-                position + 1
-            );
-            let intent =
-                JournalEntry::intent(run_id, work.version(), work.direction(), step, &detail);
-            if self.context.cancel.is_cancelled() {
-                // Stop before the next statement and say so in the journal.
-                session.journal(&intent).await.map_err(Error::Driver)?;
-                session
-                    .journal(&intent.outcome(StepResult::Failed))
-                    .await
-                    .map_err(Error::Driver)?;
-                return Err(Error::Cancelled);
-            }
-            session.journal(&intent).await.map_err(Error::Driver)?;
-            observer.event(&Event::StatementStarted {
-                name: work.name(),
-                statement: step,
-            });
-            let ran = match unit {
-                Unit::Sql(sql) => session.run(sql).await,
-                Unit::Custom(label) => match work {
-                    Work::Step { step: planned, .. } => {
-                        let mut context = SessionContext {
-                            session: &mut *session,
-                            backend,
-                        };
-                        planned.source.0.custom(label, &mut context).await
-                    }
-                    Work::Reset { .. } => Ok(()),
-                },
-            };
-            if let Err(source) = ran {
-                if source.is::<ConnectionLost>() {
-                    // The statement may or may not have happened. Try to say
-                    // so; if the connection is gone, the intent alone does.
-                    let _ = session
-                        .journal(&intent.outcome(StepResult::Ambiguous))
-                        .await;
-                    return Err(Error::Ambiguous {
-                        migration: work.name().to_owned(),
-                        step,
-                        source,
-                    });
-                }
-                session
-                    .journal(&intent.outcome(StepResult::Failed))
-                    .await
-                    .map_err(Error::Driver)?;
-                return Err(Error::StepFailed {
-                    migration: work.name().to_owned(),
-                    step,
-                    source,
-                });
-            }
-            observer.event(&Event::StatementFinished {
-                name: work.name(),
-                statement: step,
-            });
-            if index + 1 < total {
-                session
-                    .journal(&intent.outcome(StepResult::Ok))
-                    .await
-                    .map_err(Error::Driver)?;
-            } else {
-                self.finish(session, work, &intent, started.elapsed())
-                    .await?;
-            }
-        }
-        if total == 0 {
-            let intent =
-                JournalEntry::intent(run_id, work.version(), work.direction(), 1, "no statements");
-            session.journal(&intent).await.map_err(Error::Driver)?;
-            self.finish(session, work, &intent, started.elapsed())
-                .await?;
-        }
+        let job = Job {
+            name: work.name(),
+            version: work.version(),
+            direction: work.direction(),
+            operations: work.operations(),
+            custom: Some(work),
+            from: 0,
+            takes_over: &[],
+        };
+        journaled::run(session, self.driver, self.context, &job, || {
+            Some(work.history(started.elapsed()))
+        })
+        .await?;
         let elapsed = started.elapsed();
-        observer.event(&Event::StepFinished {
+        self.context.emit(&Event::StepFinished {
             name: work.name(),
             duration: elapsed,
         });
         Ok(self.step_report(work, elapsed))
-    }
-
-    async fn finish(
-        &self,
-        session: &mut dyn DynSession,
-        work: &Work,
-        intent: &JournalEntry,
-        elapsed: Duration,
-    ) -> Result<()> {
-        let mut tx = session.begin().await.map_err(Error::Driver)?;
-        let written = async {
-            tx.journal(&intent.outcome(StepResult::Ok)).await?;
-            tx.record(&work.history(elapsed)).await
-        }
-        .await;
-        match written {
-            Ok(()) => tx.commit().await.map_err(Error::Driver),
-            Err(error) => {
-                tx.rollback().await.map_err(Error::Driver)?;
-                Err(Error::Driver(error))
-            }
-        }
     }
 
     fn step_report(&self, work: &Work, elapsed: Duration) -> StepReport {
@@ -515,11 +400,6 @@ impl Executor<'_> {
     }
 }
 
-enum Unit {
-    Sql(String),
-    Custom(String),
-}
-
 struct TxContext<'t, 'u> {
     tx: &'t mut (dyn DynTx + 'u),
     backend: Backend,
@@ -538,9 +418,9 @@ impl CustomContext for TxContext<'_, '_> {
     }
 }
 
-struct SessionContext<'t> {
-    session: &'t mut dyn DynSession,
-    backend: Backend,
+pub(super) struct SessionContext<'t> {
+    pub(super) session: &'t mut dyn DynSession,
+    pub(super) backend: Backend,
 }
 
 impl CustomContext for SessionContext<'_> {

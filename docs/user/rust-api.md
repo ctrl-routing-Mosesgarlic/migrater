@@ -43,6 +43,8 @@ let users = migrater::schema! {
 };
 ```
 
+Types: `BigInt`, `Integer`, `Decimal(precision, scale)`, `String`, `String(n)`, `Text`, `Boolean`, `Timestamp`, `Date`, `Uuid`, `Json` and `Binary`. Modifiers: `primary`, `auto_increment`, `unique`, `required`, `nullable`, `default(...)` with `true`, `false`, a whole number, `"text"` or `now`, `references(table.column)`, and after it `on_delete(...)` and `on_update(...)` with `cascade`, `restrict`, `set_null`, `set_default` or `no_action`.
+
 `register_migrations![A, B, C]` builds a `Registry`; order does not matter.
 
 ## Embedding

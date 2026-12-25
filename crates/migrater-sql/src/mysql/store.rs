@@ -39,7 +39,7 @@ pub(crate) async fn bookkeeping(conn: &mut MySqlConnection) -> Outcome<()> {
         }
     }
     for internal in bookkeeping::MYSQL {
-        for statement in crate::split_statements(internal.up) {
+        for statement in crate::split_statements(internal.up, migrater_schema::Backend::Mysql) {
             let upper = statement.to_ascii_uppercase();
             let target = statement.split_whitespace().nth(
                 if upper.starts_with("CREATE TABLE") || upper.starts_with("CREATE TRIGGER") {

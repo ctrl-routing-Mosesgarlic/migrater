@@ -309,3 +309,104 @@ async fn unique_keys_are_indexes_and_drop_cleanly() {
         0
     );
 }
+
+#[tokio::test]
+async fn two_rebuilds_of_one_table_keep_both_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.db");
+    // The table is created and rebuilt twice inside one migration, so each
+    // rebuild has to start from the definition the previous one left.
+    let mut up = Schema::default();
+    up.create_table("items", |t| {
+        t.id();
+        t.integer("low");
+        t.integer("high");
+    })
+    .unwrap();
+    up.alter_table("items", |t| {
+        t.add_check("items_low", "low > 0");
+        t.add_check("items_high", "high > 0");
+    })
+    .unwrap();
+    let mut down = Schema::default();
+    down.drop_table("items").unwrap();
+    migrate(
+        &path,
+        vec![migration(20_260_101_000_001, "items", up, down)],
+    )
+    .await
+    .unwrap();
+    let mut conn = SqliteConnectOptions::new()
+        .filename(&path)
+        .connect()
+        .await
+        .unwrap();
+    for bad in [
+        "INSERT INTO items (low, high) VALUES (-1, 1)",
+        "INSERT INTO items (low, high) VALUES (1, -1)",
+    ] {
+        assert!(
+            sqlx::raw_sql(bad).execute(&mut conn).await.is_err(),
+            "{bad}"
+        );
+    }
+    conn.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_trigger_body_is_one_statement() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.db");
+    let mut up = Schema::default();
+    up.raw_sql(
+        "CREATE TABLE a (id INTEGER); CREATE TABLE log (id INTEGER);\nCREATE TRIGGER a_log AFTER INSERT ON a BEGIN\n  INSERT INTO log VALUES (CASE WHEN new.id > 0 THEN 1 ELSE 0 END);\n  INSERT INTO log VALUES (2);\nEND;\nINSERT INTO a VALUES (5);",
+    );
+    let mut down = Schema::default();
+    down.raw_sql("DROP TABLE a; DROP TABLE log;");
+    migrate(
+        &path,
+        vec![migration(20_260_101_000_001, "trigger", up, down)],
+    )
+    .await
+    .unwrap();
+    assert_eq!(query(&path, "SELECT COUNT(*) FROM log").await, 2);
+}
+
+// Item 16: a rollback that would orphan rows fails, and nothing changes.
+#[tokio::test]
+async fn a_rollback_respects_foreign_keys() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.db");
+    let (mut up, mut down) = (Schema::default(), Schema::default());
+    up.create_table("users", |t| t.id()).unwrap();
+    down.drop_table("users").unwrap();
+    let users = migration(20_260_101_000_001, "users", up, down);
+    migrate(&path, vec![users.clone()]).await.unwrap();
+    // Rows in a table outside the migrations still point at users.
+    run(
+        &path,
+        "CREATE TABLE notes (user_id INTEGER NOT NULL REFERENCES users (id)); INSERT INTO users (id) VALUES (1); INSERT INTO notes VALUES (1)",
+    )
+    .await;
+    let driver = Sqlite::file(&path);
+    let snapshot = driver.read_snapshot().await.unwrap();
+    let mut context = migrater_core::RunContext::default();
+    context.policy.environment = migrater_core::Environment::Test;
+    context.policy.allow_destructive = true;
+    context.policy = context.policy.confirmed(true);
+    let error = Migrator::new(Registry::default().with(users), driver, snapshot)
+        .with_context(context)
+        .validate()
+        .unwrap()
+        .plan_rollback(1)
+        .unwrap()
+        .execute()
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind(), FailureKind::TransactionAborted, "{error:?}");
+    assert_eq!(query(&path, "SELECT COUNT(*) FROM users").await, 1);
+    assert_eq!(
+        query(&path, "SELECT COUNT(*) FROM _migrater_history").await,
+        1
+    );
+}

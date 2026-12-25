@@ -4,7 +4,7 @@ use proc_macro2::TokenStream;
 use quote::quote;
 use syn::parse::{Parse, ParseStream};
 use syn::punctuated::Punctuated;
-use syn::{Error, Ident, LitBool, LitInt, Result, Token, braced, bracketed, parenthesized};
+use syn::{Error, Ident, LitBool, LitInt, LitStr, Result, Token, braced, bracketed, parenthesized};
 
 use crate::facade;
 
@@ -22,7 +22,7 @@ enum Item {
     Column {
         name: Ident,
         ty: Ident,
-        len: Option<LitInt>,
+        sizes: Vec<LitInt>,
         modifiers: Vec<Modifier>,
     },
     Timestamps(Ident),
@@ -30,7 +30,42 @@ enum Item {
 
 struct Modifier {
     name: Ident,
-    value: Option<LitBool>,
+    value: Option<Value>,
+}
+
+/// What a modifier takes in parentheses.
+enum Value {
+    Literal(TokenStream),
+    /// `now`, `cascade`, `set_null` and the like.
+    Word(Ident),
+    /// `table.column`.
+    Column(Ident, Ident),
+}
+
+impl Parse for Value {
+    fn parse(input: ParseStream<'_>) -> Result<Self> {
+        let next = input.lookahead1();
+        if next.peek(LitBool) {
+            let value: LitBool = input.parse()?;
+            Ok(Self::Literal(quote!(#value)))
+        } else if next.peek(LitStr) {
+            let value: LitStr = input.parse()?;
+            Ok(Self::Literal(quote!(#value)))
+        } else if next.peek(LitInt) || next.peek(Token![-]) {
+            let sign: Option<Token![-]> = input.parse()?;
+            let value: LitInt = input.parse()?;
+            Ok(Self::Literal(quote!(#sign #value)))
+        } else if next.peek(Ident) {
+            let word = input.parse()?;
+            if input.parse::<Option<Token![.]>>()?.is_some() {
+                Ok(Self::Column(word, input.parse()?))
+            } else {
+                Ok(Self::Word(word))
+            }
+        } else {
+            Err(next.error())
+        }
+    }
 }
 
 impl Parse for CreateTable {
@@ -55,12 +90,14 @@ impl Parse for Item {
         let name = input.parse()?;
         input.parse::<Token![:]>()?;
         let ty = input.parse()?;
-        let len = if input.peek(syn::token::Paren) {
+        let sizes = if input.peek(syn::token::Paren) {
             let inner;
             parenthesized!(inner in input);
-            Some(inner.parse()?)
+            Punctuated::<LitInt, Token![,]>::parse_terminated(&inner)?
+                .into_iter()
+                .collect()
         } else {
-            None
+            Vec::new()
         };
         let modifiers = if input.peek(syn::token::Bracket) {
             let inner;
@@ -74,7 +111,7 @@ impl Parse for Item {
         Ok(Self::Column {
             name,
             ty,
-            len,
+            sizes,
             modifiers,
         })
     }
@@ -120,9 +157,9 @@ pub fn expand(table: &CreateTable) -> Result<TokenStream> {
             Item::Column {
                 name,
                 ty,
-                len,
+                sizes,
                 modifiers,
-            } => column(name, ty, len.as_ref(), modifiers)?,
+            } => column(name, ty, sizes, modifiers)?,
         });
     }
     let name = table.name.to_string();
@@ -134,58 +171,110 @@ pub fn expand(table: &CreateTable) -> Result<TokenStream> {
 fn column(
     name: &Ident,
     ty: &Ident,
-    len: Option<&LitInt>,
+    sizes: &[LitInt],
     modifiers: &[Modifier],
 ) -> Result<TokenStream> {
+    let root = facade()?;
     let text = name.to_string();
-    let mut call = match (ty.to_string().as_str(), len) {
-        ("BigInt", None) => quote!(table.big_integer(#text)),
-        ("Integer", None) => quote!(table.integer(#text)),
-        ("Text", None) => quote!(table.text(#text)),
-        ("Boolean", None) => quote!(table.boolean(#text)),
-        ("Timestamp", None) => quote!(table.timestamp(#text)),
-        ("String", None) => quote!(table.string(#text)),
-        ("String", Some(len)) => quote!(table.varchar::<#len>(#text)),
-        (_, Some(len)) => return Err(Error::new(len.span(), "only String takes a length")),
+    let mut call = match (ty.to_string().as_str(), sizes) {
+        ("BigInt", []) => quote!(table.big_integer(#text)),
+        ("Integer", []) => quote!(table.integer(#text)),
+        ("Text", []) => quote!(table.text(#text)),
+        ("Boolean", []) => quote!(table.boolean(#text)),
+        ("Timestamp", []) => quote!(table.timestamp(#text)),
+        ("Date", []) => quote!(table.date(#text)),
+        ("Uuid", []) => quote!(table.uuid(#text)),
+        ("Json", []) => quote!(table.json(#text)),
+        ("Binary", []) => quote!(table.binary(#text)),
+        ("String", []) => quote!(table.string(#text)),
+        ("String", [len]) => quote!(table.varchar::<#len>(#text)),
+        ("Decimal", [precision, scale]) => quote!(table.decimal(#text, #precision, #scale)),
+        ("Decimal", _) => {
+            return Err(Error::new(
+                ty.span(),
+                "Decimal takes a precision and a scale, such as Decimal(10, 2)",
+            ));
+        }
+        (
+            "BigInt" | "Integer" | "Text" | "Boolean" | "Timestamp" | "Date" | "Uuid" | "Json"
+            | "Binary" | "String",
+            [first, ..],
+        ) => {
+            return Err(Error::new(
+                first.span(),
+                "only String takes a length, and only one",
+            ));
+        }
         _ => {
             return Err(Error::new(
                 ty.span(),
-                "unknown type; expected BigInt, Integer, String, Text, Boolean or Timestamp",
+                "unknown type; expected BigInt, Integer, Decimal, String, Text, Boolean, Timestamp, Date, Uuid, Json or Binary",
             ));
         }
     };
+    let mut references = false;
     for Modifier {
         name: modifier,
         value,
     } in modifiers
     {
+        let wrong = |message: &str| Err(Error::new(modifier.span(), message));
         call = match (modifier.to_string().as_str(), value) {
             ("primary", None) => quote!(#call.primary()),
             ("auto_increment", None) if ty == "BigInt" || ty == "Integer" => {
                 quote!(#call.auto_increment())
             }
-            ("auto_increment", None) => {
-                return Err(Error::new(
-                    modifier.span(),
-                    "auto_increment needs BigInt or Integer",
-                ));
-            }
+            ("auto_increment", None) => return wrong("auto_increment needs BigInt or Integer"),
             ("unique", None) => quote!(#call.unique()),
             ("required", None) => quote!(#call.not_null()),
-            ("default", Some(value)) if ty == "Boolean" => quote!(#call.default(#value)),
+            ("nullable", None) => quote!(#call.nullable()),
+            ("default", Some(Value::Literal(value))) => quote!(#call.default(#value)),
+            ("default", Some(Value::Word(word))) if word == "now" => {
+                quote!(#call.default(#root::DefaultValue::CurrentTimestamp))
+            }
             ("default", _) => {
-                return Err(Error::new(
-                    modifier.span(),
-                    "default takes true or false on a Boolean column",
-                ));
+                return wrong("default takes true, false, a whole number, \"text\" or now");
+            }
+            ("references", Some(Value::Column(table, column))) => {
+                references = true;
+                let (table, column) = (table.to_string(), column.to_string());
+                quote!(#call.references(#table, #column))
+            }
+            ("references", _) => return wrong("references takes table.column"),
+            ("on_delete" | "on_update", _) if !references => {
+                return wrong("write references(table.column) before on_delete and on_update");
+            }
+            ("on_delete", Some(Value::Word(word))) => {
+                let action = action(word)?;
+                quote!(#call.on_delete(#root::ForeignKeyAction::#action))
+            }
+            ("on_update", Some(Value::Word(word))) => {
+                let action = action(word)?;
+                quote!(#call.on_update(#root::ForeignKeyAction::#action))
             }
             _ => {
-                return Err(Error::new(
-                    modifier.span(),
-                    "unknown modifier; expected primary, auto_increment, unique, required or default(...)",
-                ));
+                return wrong(
+                    "unknown modifier; expected primary, auto_increment, unique, required, nullable, default(...), references(table.column), on_delete(...) or on_update(...)",
+                );
             }
         };
     }
     Ok(quote!(#call;))
+}
+
+fn action(word: &Ident) -> Result<Ident> {
+    let name = match word.to_string().as_str() {
+        "cascade" => "Cascade",
+        "restrict" => "Restrict",
+        "set_null" => "SetNull",
+        "set_default" => "SetDefault",
+        "no_action" => "NoAction",
+        _ => {
+            return Err(Error::new(
+                word.span(),
+                "expected cascade, restrict, set_null, set_default or no_action",
+            ));
+        }
+    };
+    Ok(Ident::new(name, word.span()))
 }

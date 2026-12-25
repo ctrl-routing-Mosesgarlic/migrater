@@ -3,6 +3,7 @@
 mod baseline;
 mod execute;
 mod fresh;
+mod journaled;
 mod recover;
 mod rollback;
 mod seed;
@@ -111,8 +112,7 @@ impl Migrator<Validated> {
         reset: Vec<Operation>,
     ) -> Migrator<Planned> {
         self.context
-            .observer
-            .event(&crate::observe::Event::Planned { steps: works.len() });
+            .emit(&crate::observe::Event::Planned { steps: works.len() });
         Migrator {
             driver: self.driver,
             snapshot: self.snapshot,

@@ -23,3 +23,7 @@ exempt = [
   "docs/MIGRATER_MASTER_PROMPT.md",
   ".config/forbid.toml",
 ]
+
+# File names that contain a marker but are not one (ADR 0022). Only this
+# exact text is allowed; the marker anywhere else on the line still fails.
+names = ["OWNER_TODO.md"]

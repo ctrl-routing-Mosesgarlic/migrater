@@ -5,6 +5,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
 readme = "README.md"
 keywords = ["migration", "database", "schema", "sql", "mongodb"]
 categories = ["database", "development-tools"]
@@ -30,6 +31,6 @@ jsonschema.workspace = true
 predicates.workspace = true
 tempfile.workspace = true
 serde.workspace = true
-sqlx = { workspace = true, features = ["sqlite"] }
+sqlx = { workspace = true, features = ["sqlite", "postgres", "mysql"] }
 tokio.workspace = true
 toml.workspace = true

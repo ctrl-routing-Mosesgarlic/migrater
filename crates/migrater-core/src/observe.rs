@@ -1,4 +1,5 @@
-//! Progress events. An observer watches a run; it can never change one.
+//! Progress events. An observer watches a run; it can never change
+//! one: a panic in it is caught and logged.
 use std::time::Duration;
 
 use crate::Direction;

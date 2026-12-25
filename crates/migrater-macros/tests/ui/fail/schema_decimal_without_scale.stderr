@@ -1,0 +1,5 @@
+error: Decimal takes a precision and a scale, such as Decimal(10, 2)
+ --> tests/ui/fail/schema_decimal_without_scale.rs:4:20
+  |
+4 |             total: Decimal(10)
+  |                    ^^^^^^^

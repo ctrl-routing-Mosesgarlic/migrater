@@ -169,7 +169,10 @@ impl Driver for Postgres {
     fn preview(&self, operation: &Operation) -> Outcome<Vec<String>> {
         match operation {
             Operation::Custom { label } => Ok(vec![format!("-- native step `{label}`")]),
-            Operation::RawSql(raw) => Ok(vec![raw.sql.clone()]),
+            Operation::RawSql(raw) => Ok(crate::split_statements(
+                &raw.sql,
+                migrater_schema::Backend::Postgres,
+            )),
             operation => self.dialect().render(operation),
         }
     }
@@ -320,7 +323,10 @@ impl Session for PostgresSession {
 
     async fn statements(&mut self, operation: &Operation) -> Outcome<Vec<String>> {
         match operation {
-            Operation::RawSql(raw) => Ok(crate::split_statements(&raw.sql)),
+            Operation::RawSql(raw) => Ok(crate::split_statements(
+                &raw.sql,
+                migrater_schema::Backend::Postgres,
+            )),
             operation => self.dialect.render(operation),
         }
     }

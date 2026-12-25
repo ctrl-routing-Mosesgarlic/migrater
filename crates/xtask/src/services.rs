@@ -43,6 +43,18 @@ fn wait_for(port: u16) -> Result {
     Err(format!("nothing listened on port {port} within 60s").into())
 }
 
+/// Some filesystems skip entries while a directory is being emptied, so
+/// `DirectoryNotEmpty` is worth a few more passes.
+fn remove(dir: &Path) -> Result {
+    for _ in 0..5 {
+        match fs::remove_dir_all(dir) {
+            Err(error) if error.kind() == std::io::ErrorKind::DirectoryNotEmpty => {}
+            other => return Ok(other?),
+        }
+    }
+    Ok(fs::remove_dir_all(dir)?)
+}
+
 fn exec(command: &mut Command) -> Result {
     let output = command.output()?;
     if output.status.success() {
@@ -123,7 +135,7 @@ fn mongodb(dir: &Path, replica: bool) -> Result<Option<String>> {
     // A replica set remembers its members' ports; start from empty data.
     let data = dir.join("data");
     if data.exists() {
-        fs::remove_dir_all(&data)?;
+        remove(&data)?;
     }
     fs::create_dir_all(&data)?;
     let port = free_port()?;

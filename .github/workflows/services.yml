@@ -11,6 +11,8 @@ env:
 jobs:
   postgres:
     runs-on: ubuntu-24.04
+    env:
+      MIGRATER_TEST_POSTGRES_URL: postgres://postgres:migrater@127.0.0.1:5432/postgres
     strategy:
       fail-fast: false
       matrix:
@@ -29,10 +31,12 @@ jobs:
           toolchain: "1.100.1"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo test --locked -p migrater-testkit --all-features --test services -- postgres
-        env:
-          MIGRATER_TEST_POSTGRES_URL: postgres://postgres:migrater@127.0.0.1:5432/postgres
+      - run: cargo test --locked -p migrater-sql --all-features --test postgres
+      - run: cargo test --locked -p migrater-cli --test services -- postgres
   mysql:
     runs-on: ubuntu-24.04
+    env:
+      MIGRATER_TEST_MYSQL_URL: mysql://root:migrater@127.0.0.1:3306/migrater
     strategy:
       fail-fast: false
       matrix:
@@ -52,8 +56,8 @@ jobs:
           toolchain: "1.100.1"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo test --locked -p migrater-testkit --all-features --test services -- mysql
-        env:
-          MIGRATER_TEST_MYSQL_URL: mysql://root:migrater@127.0.0.1:3306/migrater
+      - run: cargo test --locked -p migrater-sql --all-features --test mysql
+      - run: cargo test --locked -p migrater-cli --test services -- mysql
   mongodb:
     runs-on: ubuntu-24.04
     strategy:
@@ -76,4 +80,10 @@ jobs:
           else
             echo "MIGRATER_TEST_MONGODB_STANDALONE_URL=mongodb://127.0.0.1:27017/migrater" >> "$GITHUB_ENV"
           fi
-      - run: cargo test --locked -p migrater-testkit --all-features --test services -- mongodb
+      # Each topology runs the tests that need it, and only those.
+      - if: matrix.topology == 'replica'
+        run: |
+          cargo test --locked -p migrater-testkit --all-features --test services -- mongodb --skip mongodb_standalone
+          cargo test --locked -p migrater-nosql --all-features
+      - if: matrix.topology == 'standalone'
+        run: cargo test --locked -p migrater-testkit --all-features --test services -- mongodb_standalone

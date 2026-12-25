@@ -14,6 +14,8 @@ error: an earlier run stopped part-way through add_phone (up statement 2); run `
 - `cargo db recover --mark-applied --confirm` records the migration as finished, after you completed it by hand.
 - `cargo db recover --mark-rolled-back --confirm` records it as never started, after you undid it by hand.
 
+If a resume itself fails, fix the cause and run `cargo db recover --resume` again. It carries on from the statement that failed and does not repeat earlier ones.
+
 Each choice writes a `recover` row to the journal naming it. A clean failure of a migration's first statement changed nothing, so it does not block the next run.
 
 PostgreSQL leaves an invalid index behind when a concurrent build fails. Migrater checks `pg_index.indisvalid` after every concurrent build and stops with the index name; drop it with `DROP INDEX CONCURRENTLY`, then `recover`.

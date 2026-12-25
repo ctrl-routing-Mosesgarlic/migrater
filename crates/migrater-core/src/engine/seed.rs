@@ -155,11 +155,11 @@ async fn run(
         match written {
             Ok(()) => tx.commit().await.map_err(Error::Driver)?,
             Err(source) => {
-                tx.rollback().await.map_err(Error::Driver)?;
-                return Err(Error::Seed(format!(
-                    "seeder `{}` failed and was rolled back: {source}; seeders before it are kept",
-                    seed.meta.name
-                )));
+                let _ = tx.rollback().await;
+                return Err(Error::SeedFailed {
+                    seeder: seed.meta.name.clone(),
+                    source,
+                });
             }
         }
         report.seeded.push(seed.meta.name.clone());

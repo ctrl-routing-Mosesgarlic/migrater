@@ -148,6 +148,12 @@ pub enum Error {
     Unmanaged(Vec<String>),
     #[error("{0}")]
     Seed(String),
+    #[error("seeder `{seeder}` failed and was rolled back; seeders before it are kept")]
+    SeedFailed {
+        seeder: String,
+        #[source]
+        source: DriverError,
+    },
     #[error("database error")]
     Driver(#[source] DriverError),
 }
@@ -217,7 +223,9 @@ impl Error {
             Self::Driver(source) if source.is::<LockBusy>() => FailureKind::Contention,
             Self::Driver(_) => FailureKind::Database,
             Self::StalePlan | Self::LockTimeout { .. } => FailureKind::Contention,
-            Self::Operation { .. } | Self::Cancelled => FailureKind::TransactionAborted,
+            Self::Operation { .. } | Self::SeedFailed { .. } | Self::Cancelled => {
+                FailureKind::TransactionAborted
+            }
             Self::StepFailed { .. } => FailureKind::StepFailed,
             Self::Ambiguous { .. } => FailureKind::AmbiguousOutcome,
             Self::RecoveryRequired(_) => FailureKind::RecoveryRequired,

@@ -486,3 +486,49 @@ async fn byte_order_marks_and_crlf_do_not_change_identity() {
     let utf16 = migrater::decode_source(b"\xFF\xFEf\x00").unwrap_err();
     assert!(matches!(utf16, Error::Encoding(_)));
 }
+
+#[test]
+fn the_schema_macro_covers_every_type_and_modifier() {
+    use migrater::{DefaultValue, ForeignKeyAction};
+    let from_macro = migrater::schema! {
+        create orders {
+            id: BigInt [primary, auto_increment],
+            user_id: BigInt [nullable, references(users.id), on_delete(set_null), on_update(cascade)],
+            quantity: Integer [required, default(-1)],
+            total: Decimal(10, 2) [required, default(0)],
+            code: String(12) [unique, required, default("new")],
+            note: Text,
+            paid: Boolean [default(false)],
+            due: Date,
+            token: Uuid [unique],
+            extra: Json,
+            file: Binary,
+            placed_at: Timestamp [required, default(now)],
+            timestamps
+        }
+    }
+    .unwrap();
+    let from_builder = Schema::table("orders", |t| {
+        t.big_integer("id").primary().auto_increment();
+        t.big_integer("user_id")
+            .nullable()
+            .references("users", "id")
+            .on_delete(ForeignKeyAction::SetNull)
+            .on_update(ForeignKeyAction::Cascade);
+        t.integer("quantity").not_null().default(-1);
+        t.decimal("total", 10, 2).not_null().default(0);
+        t.varchar::<12>("code").unique().not_null().default("new");
+        t.text("note");
+        t.boolean("paid").default(false);
+        t.date("due");
+        t.uuid("token").unique();
+        t.json("extra");
+        t.binary("file");
+        t.timestamp("placed_at")
+            .not_null()
+            .default(DefaultValue::CurrentTimestamp);
+        t.timestamps();
+    })
+    .unwrap();
+    assert_eq!(from_macro, from_builder);
+}

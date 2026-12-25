@@ -42,8 +42,8 @@ pub use migrater_core::{
     seed_preview as seed_dry_run, validate,
 };
 pub use migrater_schema::{
-    AlterTableBuilder, Backend, ColumnType, Document, ForeignKeyAction, Operation, Schema,
-    SchemaError, SortOrder, TableBuilder,
+    AlterTableBuilder, Backend, ColumnType, DefaultValue, Document, ForeignKeyAction, Operation,
+    Schema, SchemaError, SortOrder, TableBuilder,
 };
 
 #[cfg(feature = "macros")]

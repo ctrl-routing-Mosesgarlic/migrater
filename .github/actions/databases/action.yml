@@ -1,0 +1,29 @@
+# Every database the service suites need, in Docker, with their URLs in the
+# job's environment. The suites fail when a URL is missing (R9).
+name: databases
+description: Start PostgreSQL, MySQL and MongoDB (replica set and standalone)
+runs:
+  using: composite
+  steps:
+    - name: Start the servers
+      shell: bash
+      run: |
+        docker run -d --name postgres -p 5432:5432 -e POSTGRES_PASSWORD=migrater postgres:17
+        docker run -d --name mysql -p 3306:3306 -e MYSQL_ROOT_PASSWORD=migrater -e MYSQL_DATABASE=migrater mysql:8.4
+        docker run -d --name mongo-rs -p 27017:27017 mongo:8.0 --replSet rs0
+        docker run -d --name mongo-one -p 27018:27017 mongo:8.0
+    - name: Wait until each one answers
+      shell: bash
+      run: |
+        ready() { for _ in $(seq 90); do "$@" >/dev/null 2>&1 && return; sleep 1; done; "$@"; }
+        ready docker exec postgres psql -h 127.0.0.1 -U postgres -c 'SELECT 1'
+        ready docker exec mysql mysql -h 127.0.0.1 -pmigrater -e 'SELECT 1' migrater
+        ready docker exec mongo-one mongosh --quiet --eval 'db.runCommand({ping:1})'
+        ready docker exec mongo-rs mongosh --quiet --eval 'db.runCommand({ping:1})'
+        docker exec mongo-rs mongosh --quiet --eval "rs.initiate({_id:'rs0',members:[{_id:0,host:'127.0.0.1:27017'}]}); while(!db.hello().isWritablePrimary){sleep(200)}"
+        {
+          echo "MIGRATER_TEST_POSTGRES_URL=postgres://postgres:migrater@127.0.0.1:5432/postgres"
+          echo "MIGRATER_TEST_MYSQL_URL=mysql://root:migrater@127.0.0.1:3306/migrater"
+          echo "MIGRATER_TEST_MONGODB_URL=mongodb://127.0.0.1:27017/migrater?replicaSet=rs0&directConnection=true"
+          echo "MIGRATER_TEST_MONGODB_STANDALONE_URL=mongodb://127.0.0.1:27018/migrater"
+        } >> "$GITHUB_ENV"

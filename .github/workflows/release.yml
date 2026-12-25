@@ -10,6 +10,9 @@ permissions:
   id-token: write
 jobs:
   release:
+    # Off until the owner has released each crate once by hand and set up
+    # trusted publishing (docs/implementation/OWNER_TODO.md).
+    if: vars.CRATES_IO_READY == 'true'
     runs-on: ubuntu-24.04
     concurrency:
       group: release

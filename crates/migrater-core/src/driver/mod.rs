@@ -37,6 +37,8 @@ pub trait Driver: Send + Sync {
     fn batch_atomic(&self) -> bool;
 
     /// The statements an operation would run, for dry runs. Reads nothing.
+    /// Returns as many entries as [`Session::statements`], which the
+    /// journal numbers.
     fn preview(&self, operation: &Operation) -> Outcome<Vec<String>>;
 
     /// Must not create the database, the history table, a lock or a file (D1).

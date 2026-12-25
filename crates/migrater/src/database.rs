@@ -70,7 +70,7 @@ impl Database {
     pub async fn migrator(&self, registry: Registry) -> Result<Migrator<Unvalidated>> {
         let driver = self.driver()?;
         let snapshot = driver.read_snapshot().await.map_err(Error::Driver)?;
-        Ok(Migrator::boxed(registry, driver, snapshot).with_context(self.context.clone()))
+        Ok(Migrator::boxed(registry, driver, snapshot).with_context(self.context.next_run()))
     }
 
     /// Every migration with its state; all drift at once. Writes nothing.
@@ -80,9 +80,13 @@ impl Database {
 
     /// Resolves steps an earlier run left unfinished.
     pub async fn recover(&self, registry: &Registry, action: RecoverAction) -> Result<Vec<String>> {
-        let resolved =
-            migrater_core::recover(registry, self.driver()?.as_ref(), &self.context, action)
-                .await?;
+        let resolved = migrater_core::recover(
+            registry,
+            self.driver()?.as_ref(),
+            &self.context.next_run(),
+            action,
+        )
+        .await?;
         Ok(resolved
             .into_iter()
             .map(|r| {
@@ -99,7 +103,13 @@ impl Database {
 
     /// Adopts an existing database up to `version`.
     pub async fn baseline(&self, registry: &Registry, version: Version) -> Result<Vec<String>> {
-        migrater_core::baseline(registry, self.driver()?.as_ref(), &self.context, version).await
+        migrater_core::baseline(
+            registry,
+            self.driver()?.as_ref(),
+            &self.context.next_run(),
+            version,
+        )
+        .await
     }
 
     /// Runs seeders. Refuses while migrations are pending.
@@ -122,7 +132,13 @@ impl Database {
                 pending.join(", ")
             )));
         }
-        migrater_core::run_seeders(seeds, self.driver()?.as_ref(), &self.context, options).await
+        migrater_core::run_seeders(
+            seeds,
+            self.driver()?.as_ref(),
+            &self.context.next_run(),
+            options,
+        )
+        .await
     }
 }
 

@@ -118,7 +118,10 @@ fn render(operation: &Operation) -> Outcome<Vec<String>> {
             Dialect_.list(columns)
         )]),
         operation if rebuild::needed(operation) => Ok(vec![rebuild::describe(operation)]),
-        Operation::RawSql(raw) => Ok(crate::split_statements(&raw.sql)),
+        Operation::RawSql(raw) => Ok(crate::split_statements(
+            &raw.sql,
+            migrater_schema::Backend::Sqlite,
+        )),
         operation => Dialect_.render(operation),
     }
 }
@@ -157,7 +160,10 @@ impl Driver for Sqlite {
 
     fn preview(&self, operation: &Operation) -> Outcome<Vec<String>> {
         match operation {
-            Operation::RawSql(raw) => Ok(vec![raw.sql.clone()]),
+            Operation::RawSql(raw) => Ok(crate::split_statements(
+                &raw.sql,
+                migrater_schema::Backend::Sqlite,
+            )),
             Operation::Custom { label } => Ok(vec![format!("-- native step `{label}`")]),
             operation => render(operation),
         }

@@ -1,6 +1,6 @@
 # PostgreSQL
 
-Supported: PostgreSQL 15, 16, 17, 18 and 19 (CI runs all five; locally verified on 17.11).
+Supported: PostgreSQL 15, 16, 17, 18 and 19 (CI runs all five; locally verified on 15.19, 16.15, 17.11, 18.6 and 19rc1).
 
 - **Locking:** a session advisory lock taken by polling `pg_try_advisory_lock` every 250 ms, so a waiting run never deadlocks with a concurrent index build.
 - **Transactions:** one per migration, with `SET LOCAL lock_timeout` (5 s by default, `statement_lock_timeout` in config). A failure stops the batch; earlier migrations stay and the report names them.

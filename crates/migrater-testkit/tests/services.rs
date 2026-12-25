@@ -16,6 +16,7 @@ use migrater::{
     MigrationState, Operation, RecoverAction, Registry, ResolvedConfig, Schema, Secret,
     TransactionMode, Version,
 };
+use migrater_testkit::proxy::Proxy;
 use migrater_testkit::{contract, crash, observe, services};
 use mongodb::bson::{Bson, DateTime, Document, doc};
 use sqlx::{Connection, Row};
@@ -23,6 +24,8 @@ use sqlx::{Connection, Row};
 /// One fresh database on one server.
 struct Fixture {
     backend: Backend,
+    /// The `MIGRATER_TEST_*_URL` this came from.
+    service: String,
     url: String,
     project: String,
     _dir: Option<tempfile::TempDir>,
@@ -45,6 +48,7 @@ async fn fixture(backend: Backend, service: &str) -> Option<Fixture> {
         let url = dir.path().join("app.db").display().to_string();
         return Some(Fixture {
             backend,
+            service: service.to_owned(),
             url,
             project,
             _dir: Some(dir),
@@ -73,6 +77,7 @@ async fn fixture(backend: Backend, service: &str) -> Option<Fixture> {
     }
     Some(Fixture {
         backend,
+        service: service.to_owned(),
         url: replace_database(&base, &name),
         project,
         _dir: None,
@@ -100,6 +105,36 @@ impl Fixture {
                 context.policy = context.policy.confirmed(true);
                 context
             })
+    }
+
+    /// A second, empty database on the same server.
+    async fn another(&self) -> Self {
+        fixture(self.backend, &self.service).await.unwrap()
+    }
+
+    /// The same database through a proxy that can be cut.
+    fn proxied(&self) -> (Proxy, Self) {
+        let (head, tail) = self.url.split_once("://").unwrap();
+        let (authority, rest) = tail.split_once('/').unwrap();
+        let (user, server) = match authority.rsplit_once('@') {
+            Some((user, server)) => (format!("{user}@"), server),
+            None => (String::new(), authority),
+        };
+        let proxy = Proxy::start(server).unwrap();
+        let mut url = format!("{head}://{user}{}/{rest}", proxy.address());
+        if self.backend == Backend::Mongodb {
+            // The driver's 30-second search for a server is not under test.
+            url += if rest.contains('?') { "&" } else { "?" };
+            url += "serverSelectionTimeoutMS=1500";
+        }
+        let fixture = Self {
+            backend: self.backend,
+            service: self.service.clone(),
+            url,
+            project: self.project.clone(),
+            _dir: None,
+        };
+        (proxy, fixture)
     }
 
     fn sql(&self) -> bool {
@@ -469,10 +504,8 @@ async fn the_lock_is_free_after_a_failure(fixture: Fixture) {
                 .unwrap();
         }
     }
-    // The lock is free: a run with a two-second wait does not time out.
-    let started = std::time::Instant::now();
-    migrate(&fixture, vec![good]).await.unwrap();
-    assert!(started.elapsed() < Duration::from_secs(2));
+    let report = migrate(&fixture, vec![good]).await.unwrap();
+    assert!(report.lock_wait_ms < 1000, "the lock was free: {report:?}");
 }
 
 // D17: fresh refuses unmanaged objects and drops only managed ones.
@@ -594,27 +627,39 @@ async fn failures_are_classified(fixture: Fixture) {
     assert_eq!(fixture.history().await, 1);
 }
 
-/// Aborts the process right after a journaled statement ran.
+/// Aborts the process at the fault point it was started with.
 struct Abort;
 
 impl MigrationObserver for Abort {
     fn event(&self, event: &Event<'_>) {
-        let point = crash::FaultPoint::current();
-        let before = matches!(event, Event::StatementStarted { .. })
-            && point == Some(crash::FaultPoint::BeforeStatement);
-        let after = matches!(event, Event::StatementFinished { .. })
-            && point == Some(crash::FaultPoint::AfterStatement);
-        if before || after {
+        use crash::FaultPoint;
+        let here = match event {
+            Event::StepStarted { .. } => FaultPoint::BeforeJournal,
+            Event::StatementStarted { statement, .. } => FaultPoint::BeforeStatement(*statement),
+            Event::StatementFinished { statement, .. } => FaultPoint::AfterStatement(*statement),
+            Event::StepFinished { .. } => FaultPoint::AfterHistory,
+            _ => return,
+        };
+        if FaultPoint::current() == Some(here) {
             crash::now();
         }
     }
 }
 
-fn journaled(fixture: &Fixture) -> FileMigration {
-    let mut migration = create(fixture, 20_260_101_000_001, "users");
-    migration.meta.transaction = TransactionMode::Disabled;
-    migration
+/// One journaled migration with one statement per name.
+fn journaled(fixture: &Fixture, names: &[&str]) -> FileMigration {
+    let mut whole = create(fixture, 20_260_101_000_001, names[0]);
+    for name in &names[1..] {
+        let mut next = create(fixture, 20_260_101_000_001, name);
+        whole.up.append(&mut next.up);
+        next.down.append(&mut whole.down);
+        whole.down = next.down;
+    }
+    whole.meta.transaction = TransactionMode::Disabled;
+    whole
 }
+
+const TWO: [&str; 2] = ["first", "second"];
 
 /// Runs in the child process only, with the fault point set.
 #[tokio::test]
@@ -631,6 +676,7 @@ async fn crash_child() {
     let url = parts.next().unwrap().to_owned();
     let fixture = Fixture {
         backend,
+        service: String::new(),
         url,
         project,
         _dir: None,
@@ -641,7 +687,7 @@ async fn crash_child() {
         c.with_observer(Arc::new(Abort))
     });
     let _ = database
-        .migrator(registry(vec![journaled(&fixture)]))
+        .migrator(registry(vec![journaled(&fixture, &TWO)]))
         .await
         .unwrap()
         .validate()
@@ -660,16 +706,48 @@ fn exit_without_crashing() {
 // D9: a statement whose outcome was never written blocks every write
 // until `recover`, which resumes from what the schema shows.
 async fn an_interrupted_statement_blocks_until_recover(fixture: Fixture) {
-    interrupted(fixture, crash::FaultPoint::AfterStatement).await;
+    interrupted(&fixture, crash::FaultPoint::AfterStatement(1)).await;
+    // The last statement ran, but neither its outcome nor history was written.
+    interrupted(
+        &fixture.another().await,
+        crash::FaultPoint::AfterStatement(2),
+    )
+    .await;
 }
 
 // D9 with the process killed after the intent row, before the statement:
 // recover sees the effect absent and runs the statement.
 async fn a_crash_before_the_statement_is_resumed(fixture: Fixture) {
-    interrupted(fixture, crash::FaultPoint::BeforeStatement).await;
+    interrupted(&fixture, crash::FaultPoint::BeforeStatement(1)).await;
+    // Between two statements: the first one's outcome is written, and the
+    // half-applied migration must not look pending.
+    interrupted(
+        &fixture.another().await,
+        crash::FaultPoint::BeforeStatement(2),
+    )
+    .await;
 }
 
-async fn interrupted(fixture: Fixture, point: crash::FaultPoint) {
+// Item 18: before the first journal write nothing happened, and after the
+// last one everything did; neither needs `recover`.
+async fn a_crash_outside_the_journal_needs_no_recovery(fixture: Fixture) {
+    crash_at(&fixture, crash::FaultPoint::BeforeJournal);
+    assert!(fixture.user_objects().await.is_empty());
+    let report = migrate(&fixture, vec![journaled(&fixture, &TWO)])
+        .await
+        .unwrap();
+    assert_eq!(report.applied.len(), 1);
+    let fixture = fixture.another().await;
+    crash_at(&fixture, crash::FaultPoint::AfterHistory);
+    assert_eq!(fixture.history().await, 1);
+    let report = migrate(&fixture, vec![journaled(&fixture, &TWO)])
+        .await
+        .unwrap();
+    assert!(report.applied.is_empty());
+}
+
+/// Runs the migration in a child process that dies at `point`.
+fn crash_at(fixture: &Fixture, point: crash::FaultPoint) {
     let status = std::process::Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
@@ -678,7 +756,7 @@ async fn interrupted(fixture: Fixture, point: crash::FaultPoint) {
             "--test-threads",
             "1",
         ])
-        .env(crash::VARIABLE, point.as_str())
+        .env(crash::VARIABLE, point.to_string())
         .env(
             "MIGRATER_TEST_CRASH_TARGET",
             format!("{}|{}|{}", fixture.backend, fixture.project, fixture.url),
@@ -687,34 +765,245 @@ async fn interrupted(fixture: Fixture, point: crash::FaultPoint) {
         .unwrap();
     assert!(
         !status.success() && status.code() != Some(99),
-        "the child must die mid-run: {status}"
+        "the child must die at {point}: {status}"
     );
-    let rows = fixture
-        .database()
-        .await
-        .status(&registry(vec![journaled(&fixture)]))
-        .await
-        .unwrap();
+}
+
+/// Asserts that every write is blocked, resumes, and checks the result.
+async fn recovers(fixture: &Fixture, names: &[&str]) {
+    let all = || registry(vec![journaled(fixture, names)]);
+    let database = fixture.database().await;
+    let rows = database.status(&all()).await.unwrap();
     assert_eq!(rows[0].state, MigrationState::Interrupted);
-    let blocked = migrate(&fixture, vec![journaled(&fixture)])
+    let blocked = migrate(fixture, vec![journaled(fixture, names)])
         .await
         .unwrap_err();
     assert_eq!(blocked.kind(), FailureKind::RecoveryRequired);
-    let resolved = fixture
-        .database()
-        .await
-        .recover(&registry(vec![journaled(&fixture)]), RecoverAction::Resume)
+    let resolved = database
+        .recover(&all(), RecoverAction::Resume)
         .await
         .unwrap();
     assert_eq!(resolved.len(), 1, "{resolved:?}");
+    applied_once(fixture, names).await;
+}
+
+async fn applied_once(fixture: &Fixture, names: &[&str]) {
+    let mut expected: Vec<String> = names.iter().map(|n| (*n).to_owned()).collect();
+    expected.sort();
+    assert_eq!(fixture.user_objects().await, expected);
     assert_eq!(fixture.history().await, 1);
-    assert!(
-        migrate(&fixture, vec![journaled(&fixture)])
+    let again = migrate(fixture, vec![journaled(fixture, names)])
+        .await
+        .unwrap();
+    assert!(again.applied.is_empty(), "nothing is left to do");
+}
+
+async fn interrupted(fixture: &Fixture, point: crash::FaultPoint) {
+    crash_at(fixture, point);
+    recovers(fixture, &TWO).await;
+}
+
+/// Calls a function on every event.
+struct On<F>(F);
+
+impl<F: Fn(&Event<'_>) + Send + Sync> MigrationObserver for On<F> {
+    fn event(&self, event: &Event<'_>) {
+        (self.0)(event);
+    }
+}
+
+/// Runs `migrations` with an observer, on this fixture.
+async fn observed(
+    fixture: &Fixture,
+    migrations: Vec<FileMigration>,
+    observer: impl Fn(&Event<'_>) + Send + Sync + 'static,
+) -> migrater::Result<migrater::ExecutionReport> {
+    fixture
+        .database()
+        .await
+        .with_context(|mut context| {
+            // Short, so a lease outliving its lost owner is soon free.
+            context.policy.lock.lease = Duration::from_secs(1);
+            context.with_observer(Arc::new(On(observer)))
+        })
+        .migrator(registry(migrations))
+        .await?
+        .validate()?
+        .plan()?
+        .execute()
+        .await
+}
+
+// Items 19, 20 and 29: the connection drops before or after a journaled
+// statement. Nobody can say what happened, so the kind is ambiguous (exit
+// 5), the lock is free again, and `recover` finishes the work.
+async fn a_lost_connection_is_an_ambiguous_outcome(fixture: Fixture) {
+    if fixture.backend == Backend::Sqlite {
+        return; // A file has no connection to lose; the crash cases cover it.
+    }
+    for after in [false, true] {
+        let fixture = fixture.another().await;
+        let (proxy, proxied) = fixture.proxied();
+        let error = observed(
+            &proxied,
+            vec![journaled(&fixture, &TWO)],
+            move |event| match event {
+                Event::StatementStarted { statement: 2, .. } if !after => proxy.cut(),
+                Event::StatementFinished { statement: 2, .. } if after => proxy.cut(),
+                _ => {}
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.kind(), FailureKind::AmbiguousOutcome, "{error:?}");
+        assert!(matches!(error, Error::Ambiguous { step: 2, .. }));
+        recovers(&fixture, &TWO).await;
+    }
+}
+
+// Item 29: a server that cannot be reached is a database error (exit 1).
+async fn an_unreachable_server_is_a_database_error(fixture: Fixture) {
+    if fixture.backend == Backend::Sqlite {
+        // The same kind from a file that is not a database.
+        std::fs::write(&fixture.url, [b'x'; 4096]).unwrap();
+        let error = migrate(&fixture, vec![create(&fixture, 20_260_101_000_001, "a")])
             .await
-            .unwrap()
-            .applied
-            .is_empty()
+            .unwrap_err();
+        assert_eq!(error.kind(), FailureKind::Database, "{error:?}");
+        return;
+    }
+    let (proxy, proxied) = fixture.proxied();
+    proxy.cut();
+    let error = migrate(&proxied, vec![create(&fixture, 20_260_101_000_001, "a")])
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind(), FailureKind::Database, "{error:?}");
+    assert!(fixture.objects().await.is_empty());
+}
+
+// Item 18: a resume that fails leaves one step to resolve, and the next
+// resume never repeats what the first one finished.
+async fn a_failed_resume_can_be_resumed(fixture: Fixture) {
+    if !fixture.sql() {
+        return; // MongoDB commands skip what exists, so none of them fails.
+    }
+    let names = ["one", "two", "three"];
+    let cancel = migrater::CancelToken::default();
+    let stop = cancel.clone();
+    let database = fixture.database().await.with_context(move |mut context| {
+        context.cancel = cancel;
+        context.with_observer(Arc::new(On(move |event: &Event<'_>| {
+            if matches!(event, Event::StatementFinished { statement: 1, .. }) {
+                stop.cancel();
+            }
+        })))
+    });
+    let all = || registry(vec![journaled(&fixture, &names)]);
+    let plan = database.migrator(all()).await.unwrap();
+    let error = plan.validate().unwrap().plan().unwrap().execute().await;
+    assert!(matches!(error, Err(Error::Cancelled)), "{error:?}");
+    assert_eq!(fixture.user_objects().await, ["one"]);
+    // Statement 3 fails, because its table is already there.
+    fixture.unmanaged("three").await;
+    let database = fixture.database().await;
+    let error = database
+        .recover(&all(), RecoverAction::Resume)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, Error::StepFailed { step: 3, .. }),
+        "{error}"
     );
+    fixture.drop_unmanaged("three").await;
+    let resolved = database
+        .recover(&all(), RecoverAction::Resume)
+        .await
+        .unwrap();
+    assert_eq!(resolved.len(), 1);
+    applied_once(&fixture, &names).await;
+}
+
+// Items 17 and 20: a fresh stopped part-way either rolled back or blocks
+// until resolved; running it again then completes it.
+async fn an_interrupted_fresh_is_finished_by_the_next(fixture: Fixture) {
+    let migrations = vec![
+        create(&fixture, 20_260_101_000_001, "users"),
+        create(&fixture, 20_260_101_000_002, "posts"),
+    ];
+    migrate(&fixture, migrations.clone()).await.unwrap();
+    let atomic = matches!(fixture.backend, Backend::Sqlite | Backend::Postgres);
+    let cancel = migrater::CancelToken::default();
+    let stop = cancel.clone();
+    let database = fixture.database().await.with_context(move |mut context| {
+        context.cancel = cancel;
+        context.with_observer(Arc::new(On(move |event: &Event<'_>| {
+            let halfway = match event {
+                Event::StepStarted { .. } => atomic,
+                Event::StatementFinished { statement, .. } => *statement == 1,
+                _ => false,
+            };
+            if halfway {
+                stop.cancel();
+            }
+        })))
+    });
+    let fresh = async |database: &Database| {
+        let plan = database.migrator(registry(migrations.clone())).await?;
+        plan.validate()?.plan_fresh().await?.execute().await
+    };
+    let error = fresh(&database).await.unwrap_err();
+    assert!(matches!(error, Error::Cancelled), "{error:?}");
+    let database = fixture.database().await;
+    if atomic {
+        assert_eq!(fixture.user_objects().await, ["posts", "users"]);
+    } else {
+        assert_eq!(
+            fixture.user_objects().await,
+            ["users"],
+            "one drop had committed"
+        );
+        let blocked = fresh(&database).await.unwrap_err();
+        assert_eq!(blocked.kind(), FailureKind::RecoveryRequired, "{blocked}");
+        database
+            .recover(&registry(migrations.clone()), RecoverAction::MarkRolledBack)
+            .await
+            .unwrap();
+    }
+    let report = fresh(&database).await.unwrap();
+    assert_eq!(report.applied.len(), 2);
+    assert_eq!(fixture.user_objects().await, ["posts", "users"]);
+    assert_eq!(fixture.history().await, 2);
+}
+
+// One `Database` serves many runs, as in an embedding application: the same
+// migration goes up, down and up again without colliding in the journal.
+async fn one_handle_runs_many_times(fixture: Fixture) {
+    let all = || registry(vec![journaled(&fixture, &TWO)]);
+    let database = fixture.database().await;
+    for _ in 0..2 {
+        let plan = database.migrator(all()).await.unwrap().validate().unwrap();
+        plan.plan().unwrap().execute().await.unwrap();
+        assert_eq!(fixture.history().await, 1);
+        let plan = database.migrator(all()).await.unwrap().validate().unwrap();
+        plan.plan_rollback(1).unwrap().execute().await.unwrap();
+        assert!(fixture.user_objects().await.is_empty());
+    }
+}
+
+// Item 29: an observer sees the run and cannot change it, even by failing.
+async fn an_observer_cannot_change_the_outcome(fixture: Fixture) {
+    let quiet = migrate(&fixture, vec![journaled(&fixture, &TWO)])
+        .await
+        .unwrap();
+    let other = fixture.another().await;
+    let loud = observed(&other, vec![journaled(&other, &TWO)], |_| {
+        std::panic::resume_unwind(Box::new("an observer bug"))
+    })
+    .await
+    .unwrap();
+    assert_eq!(loud.applied, quiet.applied);
+    assert_eq!(loud.batch, quiet.batch);
+    applied_once(&other, &TWO).await;
 }
 
 /// Cancels the run as soon as its first step starts.
@@ -762,7 +1051,6 @@ async fn cancellation_stops_at_a_safe_point_and_frees_the_lock(fixture: Fixture)
             "a cancelled transaction leaves nothing"
         );
     }
-    let started = std::time::Instant::now();
     let rows = fixture
         .database()
         .await
@@ -770,11 +1058,8 @@ async fn cancellation_stops_at_a_safe_point_and_frees_the_lock(fixture: Fixture)
         .await
         .unwrap();
     if rows.iter().all(|row| row.state == MigrationState::Pending) {
-        migrate(&fixture, migrations).await.unwrap();
-        assert!(
-            started.elapsed() < Duration::from_secs(2),
-            "the lock was free"
-        );
+        let report = migrate(&fixture, migrations).await.unwrap();
+        assert!(report.lock_wait_ms < 1000, "the lock was free: {report:?}");
     } else {
         assert!(
             rows.iter().any(|row| row.state == MigrationState::Failed
@@ -947,6 +1232,54 @@ async fn mongodb_refuses_sql_and_required_transactions_before_writing() {
     assert!(fixture.objects().await.is_empty(), "nothing was written");
 }
 
+// Item 28: a document seeder inserts rows once, and again when asked.
+#[tokio::test]
+async fn mongodb_document_seeders_run_once() {
+    use migrater::SeedRegistry;
+    let Some(fixture) = fixture(Backend::Mongodb, "mongodb").await else {
+        return;
+    };
+    let users = registry(vec![create(&fixture, 20_260_101_000_001, "users")]);
+    let plan = fixture
+        .database()
+        .await
+        .migrator(users.clone())
+        .await
+        .unwrap();
+    plan.validate()
+        .unwrap()
+        .plan()
+        .unwrap()
+        .execute()
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("demo.toml"),
+        "format = 1\nname = \"demo\"\ntable = \"users\"\nrows = [{ email = \"a@example.com\" }]\n",
+    )
+    .unwrap();
+    let seeds: SeedRegistry = migrater::discover_seeders(dir.path()).unwrap();
+    let database = fixture.database().await;
+    let mut options = migrater::SeedOptions::default();
+    let first = database.seed(&users, &seeds, &options).await.unwrap();
+    assert_eq!(first.seeded, ["demo"]);
+    let second = database.seed(&users, &seeds, &options).await.unwrap();
+    assert_eq!((second.seeded.len(), second.skipped.len()), (0, 1));
+    options.rerun = true;
+    database.seed(&users, &seeds, &options).await.unwrap();
+    let client = mongodb::Client::with_uri_str(&fixture.url).await.unwrap();
+    let count = client
+        .default_database()
+        .unwrap()
+        .collection::<Document>("users")
+        .count_documents(doc! { "email": "a@example.com" })
+        .await
+        .unwrap();
+    client.shutdown().await;
+    assert_eq!(count, 2, "once, then the deliberate rerun");
+}
+
 macro_rules! suite {
     ($module:ident, $backend:expr, $service:literal) => {
         mod $module {
@@ -972,6 +1305,13 @@ macro_rules! suite {
             case!(failures_are_classified);
             case!(an_interrupted_statement_blocks_until_recover);
             case!(a_crash_before_the_statement_is_resumed);
+            case!(a_crash_outside_the_journal_needs_no_recovery);
+            case!(a_lost_connection_is_an_ambiguous_outcome);
+            case!(an_unreachable_server_is_a_database_error);
+            case!(a_failed_resume_can_be_resumed);
+            case!(an_interrupted_fresh_is_finished_by_the_next);
+            case!(one_handle_runs_many_times);
+            case!(an_observer_cannot_change_the_outcome);
             case!(cancellation_stops_at_a_safe_point_and_frees_the_lock);
             case!(rollback_spans_batches_and_a_failing_down_changes_nothing);
         }

@@ -5,6 +5,7 @@ pub mod crash;
 pub mod fixtures;
 pub mod fsdiff;
 pub mod observe;
+pub mod proxy;
 pub mod services;
 
 /// A destructive write needs the selected target's policy and this invocation's consent.

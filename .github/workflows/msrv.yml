@@ -7,6 +7,8 @@ permissions:
   contents: read
 env:
   CI: "true"
+  # Without this, rust-toolchain.toml would select the newer toolchain.
+  RUSTUP_TOOLCHAIN: "1.94.1"
 jobs:
   msrv:
     runs-on: ubuntu-24.04
@@ -19,4 +21,8 @@ jobs:
       - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-nextest@0.9.154
-      - run: cargo nextest run --workspace --all-features --locked --profile ci
+      - uses: ./.github/actions/databases
+      - run: rustc --version | grep -F 1.94.1
+      # Compiler messages differ between versions, so the pinned diagnostics
+      # (`ui`) run on the development toolchain only.
+      - run: cargo nextest run --workspace --all-features --locked --profile ci -E 'not (package(migrater-macros) and test(=ui))'

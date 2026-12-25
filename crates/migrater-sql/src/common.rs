@@ -9,8 +9,29 @@ pub(crate) fn classify(error: sqlx::Error) -> DriverError {
         | sqlx::Error::WorkerCrashed
         | sqlx::Error::PoolClosed
         | sqlx::Error::Protocol(_) => Box::new(ConnectionLost(error.to_string())),
+        sqlx::Error::Database(ref db) if session_ended(db.as_ref()) => {
+            Box::new(ConnectionLost(error.to_string()))
+        }
         other => Box::new(other),
     }
+}
+
+/// Whether the server reported ending this session rather than refusing a
+/// statement: PostgreSQL class 08 and 57P01 to 57P05, and MySQL's shutdown,
+/// killed-connection and idle-timeout errors.
+fn session_ended(error: &dyn sqlx::error::DatabaseError) -> bool {
+    #[cfg(feature = "mysql")]
+    if let Some(error) = error.try_downcast_ref::<sqlx::mysql::MySqlDatabaseError>() {
+        return matches!(error.number(), 1053 | 1927 | 3169 | 4031);
+    }
+    #[cfg(feature = "postgres")]
+    if let Some(error) = error.try_downcast_ref::<sqlx::postgres::PgDatabaseError>() {
+        let code = error.code();
+        return code.starts_with("08")
+            || matches!(code, "57P01" | "57P02" | "57P03" | "57P04" | "57P05");
+    }
+    let _ = error;
+    false
 }
 
 /// `?`-friendly: `.map_err(classify)`.

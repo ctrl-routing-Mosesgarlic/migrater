@@ -74,4 +74,45 @@ fn cargo_dispatches_the_installed_binary() {
     let mg = run(&["mg", "--help"]);
     assert!(!mg.status.success());
     assert!(String::from_utf8_lossy(&mg.stderr).contains("no such command"));
+
+    // Item 17: every guard of a destructive command, through the installed
+    // binary.
+    let config = outside.path().join("migrater.toml");
+    let migrations = outside.path().join("database/migrations");
+    let write = |settings: &str| {
+        std::fs::write(&config, format!("format = 1\nproject = \"app\"\ndefault_connection = \"local\"\n[connections.local]\nbackend = \"sqlite\"\npath = \"app.db\"\n{settings}")).unwrap();
+    };
+    std::fs::create_dir_all(&migrations).unwrap();
+    std::fs::write(
+        migrations.join("20261217000100_users.up.sql"),
+        "-- migrater: owns = [\"table:users\"]\nCREATE TABLE users (id INTEGER);\n",
+    )
+    .unwrap();
+    std::fs::write(
+        migrations.join("20261217000100_users.down.sql"),
+        "DROP TABLE users;\n",
+    )
+    .unwrap();
+    let fresh = |code: i32, says: &str, args: &[&str]| {
+        let output = run(&[&["db", "migrate:fresh"], args].concat());
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(code), "{stderr}");
+        assert!(stderr.contains(says), "{says}: {stderr}");
+    };
+    write("environment = \"test\"\nallow_destructive = true\n");
+    let migrated = run(&["db", "migrate"]);
+    assert!(
+        migrated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&migrated.stderr)
+    );
+    fresh(6, "--confirm", &[]);
+    write("environment = \"test\"\n");
+    fresh(6, "allow_destructive", &["--confirm"]);
+    write("environment = \"production\"\nallow_destructive = true\n");
+    fresh(6, "production", &["--confirm"]);
+    write("allow_destructive = true\n");
+    fresh(6, "production", &["--confirm"]);
+    write("environment = \"test\"\nallow_destructive = true\n");
+    fresh(0, "", &["--confirm"]);
 }

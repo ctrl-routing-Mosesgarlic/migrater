@@ -1,6 +1,7 @@
 //! `recover`: reconcile journaled steps an earlier run left unfinished.
 use migrater_schema::{ObjectKind, Operation};
 
+use super::journaled::{self, Job};
 use crate::driver::{DynDriver, DynSession, SchemaSnapshot};
 use crate::plan;
 use crate::registry::Compiled;
@@ -90,13 +91,28 @@ async fn resolve_all(
     action: RecoverAction,
 ) -> Result<Vec<Resolved>> {
     let snapshot = session.snapshot().await.map_err(Error::Driver)?;
-    let open: Vec<OpenStep> = snapshot.blocking().cloned().collect();
+    let mut open: Vec<Vec<OpenStep>> = Vec::new();
+    for step in snapshot.blocking() {
+        // A run that stopped between taking a step over and closing it
+        // leaves two; the earliest decides, and all are closed together.
+        match open
+            .iter_mut()
+            .find(|group| group[0].version == step.version && group[0].direction == step.direction)
+        {
+            Some(group) => group.push(step.clone()),
+            None => open.push(vec![step.clone()]),
+        }
+    }
     let mut resolved = Vec::new();
-    for step in open {
+    for group in open {
+        let step = &group[0];
         let migration = compiled
             .iter()
             .find(|m| m.meta.version.get() == step.version);
         let name = migration.map_or_else(|| step.version.to_string(), |m| m.meta.name.clone());
+        let close = |note: &str| -> Vec<JournalEntry> {
+            group.iter().map(|s| closing(s, action, note)).collect()
+        };
         let note = match (action, migration) {
             (_, None) if step.version != 0 => {
                 return Err(Error::Recover(format!(
@@ -105,24 +121,31 @@ async fn resolve_all(
                 )));
             }
             (RecoverAction::Resume, Some(migration)) => {
-                resume(session, driver, context, &snapshot, migration, &step).await?
+                resume(session, driver, context, &snapshot, migration, step, close).await?
             }
             (RecoverAction::Resume, None) => {
                 return Err(Error::Recover(
                     "an interrupted migrate:fresh cannot be resumed; inspect the database and use --mark-rolled-back, then run migrate:fresh again".into(),
                 ));
             }
-            (RecoverAction::MarkApplied, Some(migration)) => {
-                mark(session, &snapshot, migration, &step, true).await?;
-                "recorded as finished".to_owned()
+            (RecoverAction::MarkApplied | RecoverAction::MarkRolledBack, migration) => {
+                let finished = action == RecoverAction::MarkApplied;
+                let (change, note) = match migration {
+                    Some(m) if finished => {
+                        (finish(&snapshot, m, step.direction), "recorded as finished")
+                    }
+                    Some(_) => (None, "recorded as not started"),
+                    None => (None, "recorded as resolved"),
+                };
+                if let Some(change) = change {
+                    session.record(&change).await.map_err(Error::Driver)?;
+                }
+                for entry in close(note) {
+                    session.journal(&entry).await.map_err(Error::Driver)?;
+                }
+                note.to_owned()
             }
-            (RecoverAction::MarkRolledBack, Some(migration)) => {
-                mark(session, &snapshot, migration, &step, false).await?;
-                "recorded as not started".to_owned()
-            }
-            (_, None) => "recorded as resolved".to_owned(),
         };
-        close(session, &step, action, &note).await?;
         resolved.push(Resolved {
             name,
             direction: step.direction,
@@ -134,13 +157,8 @@ async fn resolve_all(
 }
 
 /// The `recover` row that closes an open step.
-async fn close(
-    session: &mut dyn DynSession,
-    step: &OpenStep,
-    action: RecoverAction,
-    note: &str,
-) -> Result<()> {
-    let entry = JournalEntry {
+fn closing(step: &OpenStep, action: RecoverAction, note: &str) -> JournalEntry {
+    JournalEntry {
         run_id: RunId::from_stored(step.run_id.clone()),
         version: step.version,
         direction: Direction::Recover,
@@ -152,23 +170,22 @@ async fn close(
             step.direction.as_str(),
             step.step
         )),
-    };
-    session.journal(&entry).await.map_err(Error::Driver)
+    }
 }
 
-async fn mark(
-    session: &mut dyn DynSession,
+/// The history change that says a direction finished, unless history
+/// already says so.
+fn finish(
     snapshot: &crate::Snapshot,
     migration: &Compiled,
-    step: &OpenStep,
-    finished: bool,
-) -> Result<()> {
+    direction: Direction,
+) -> Option<HistoryChange> {
     let applied = snapshot
         .applied
         .iter()
         .any(|row| row.version == migration.meta.version);
-    let change = match (step.direction, finished, applied) {
-        (Direction::Up, true, false) => Some(HistoryChange::Applied {
+    match (direction, applied) {
+        (Direction::Up, false) => Some(HistoryChange::Applied {
             row: NewRow {
                 version: migration.meta.version,
                 name: migration.meta.name.clone(),
@@ -179,16 +196,12 @@ async fn mark(
             },
             objects: inventory::changes(migration.meta.version, &migration.up),
         }),
-        (Direction::Down, true, true) => Some(HistoryChange::Reverted {
+        (Direction::Down, true) => Some(HistoryChange::Reverted {
             version: migration.meta.version,
             objects: inventory::changes(migration.meta.version, &migration.down),
         }),
         _ => None,
-    };
-    if let Some(change) = change {
-        session.record(&change).await.map_err(Error::Driver)?;
     }
-    Ok(())
 }
 
 /// Whether the schema shows an operation's effect.
@@ -265,6 +278,7 @@ async fn resume(
     snapshot: &crate::Snapshot,
     migration: &Compiled,
     open: &OpenStep,
+    close: impl Fn(&str) -> Vec<JournalEntry>,
 ) -> Result<String> {
     let operations = match open.direction {
         Direction::Up => &migration.up,
@@ -276,79 +290,61 @@ async fn resume(
             )));
         }
     };
-    let mut statements: Vec<(usize, String)> = Vec::new();
-    for (position, operation) in operations.iter().enumerate() {
-        if matches!(operation, Operation::Custom { .. }) {
-            return Err(Error::Recover(format!(
-                "`{}` runs native code, which cannot be resumed statement by statement; use --mark-applied or --mark-rolled-back",
-                migration.meta.name
-            )));
-        }
-        if matches!(
-            driver.capability(operation),
-            crate::driver::Capability::Skip
-        ) {
-            continue;
-        }
-        let rendered = session.statements(operation).await.map_err(Error::Driver)?;
-        statements.extend(rendered.into_iter().map(|sql| (position, sql)));
+    if operations
+        .iter()
+        .any(|operation| matches!(operation, Operation::Custom { .. }))
+    {
+        return Err(Error::Recover(format!(
+            "`{}` runs native code, which cannot be resumed statement by statement; use --mark-applied or --mark-rolled-back",
+            migration.meta.name
+        )));
     }
+    let positions = journaled::positions(driver, &migration.meta.name, operations)?;
     let index = usize::try_from(open.step)
         .unwrap_or(usize::MAX)
         .saturating_sub(1);
-    let Some((position, _)) = statements.get(index) else {
-        return Err(Error::Recover(format!(
-            "`{}` no longer renders statement {}; it may have been edited. Use --mark-applied or --mark-rolled-back",
-            migration.meta.name, open.step
-        )));
-    };
-    let schema = session.inspect().await.map_err(Error::Driver)?;
-    let start = match (observe(&schema, &operations[*position]), open.result) {
-        (Observed::Applied, _) => index + 1,
-        (Observed::NotApplied, _) => index,
-        (Observed::Unknown, _) => {
+    let from = if index == positions.len() {
+        // Every statement had finished; only the history row was missing.
+        index
+    } else {
+        let Some(position) = positions.get(index) else {
             return Err(Error::Recover(format!(
-                "cannot tell from the schema whether statement {} of `{}` took effect; inspect the database, then use --mark-applied or --mark-rolled-back",
-                open.step, migration.meta.name
+                "`{}` no longer renders statement {}; it may have been edited. Use --mark-applied or --mark-rolled-back",
+                migration.meta.name, open.step
             )));
+        };
+        let schema = session.inspect().await.map_err(Error::Driver)?;
+        // An operation that renders to several statements shows its effect
+        // only as a whole, so the schema cannot place one statement of it.
+        let single = positions.iter().filter(|p| *p == position).count() == 1;
+        match observe(&schema, &operations[*position]) {
+            Observed::Applied if single => index + 1,
+            Observed::NotApplied if single => index,
+            _ => {
+                return Err(Error::Recover(format!(
+                    "cannot tell from the schema whether statement {} of `{}` took effect; inspect the database, then use --mark-applied or --mark-rolled-back",
+                    open.step, migration.meta.name
+                )));
+            }
         }
     };
-    let run_id = &context.metadata.run_id;
-    let version = migration.meta.version.get();
-    for (offset, (position, sql)) in statements.iter().enumerate().skip(start) {
-        let step = u32::try_from(offset + 1).unwrap_or(u32::MAX);
-        let intent = JournalEntry::intent(
-            run_id,
-            version,
-            open.direction,
-            step,
-            &format!(
-                "{} (operation {}, resumed)",
-                operations[*position].kind(),
-                position + 1
-            ),
-        );
-        session.journal(&intent).await.map_err(Error::Driver)?;
-        if let Err(source) = session.run(sql).await {
-            session
-                .journal(&intent.outcome(StepResult::Failed))
-                .await
-                .map_err(Error::Driver)?;
-            return Err(Error::StepFailed {
-                migration: migration.meta.name.clone(),
-                step,
-                source,
-            });
-        }
-        session
-            .journal(&intent.outcome(StepResult::Ok))
-            .await
-            .map_err(Error::Driver)?;
-    }
-    mark(session, snapshot, migration, open, true).await?;
-    Ok(format!(
-        "resumed from statement {} of {}",
-        start + 1,
-        statements.len()
-    ))
+    let note = if from == positions.len() {
+        "every statement had taken effect".to_owned()
+    } else {
+        format!("resumed from statement {} of {}", from + 1, positions.len())
+    };
+    let job = Job {
+        name: &migration.meta.name,
+        version: migration.meta.version.get(),
+        direction: open.direction,
+        operations,
+        custom: None,
+        from,
+        takes_over: &close(&note),
+    };
+    journaled::run(session, driver, context, &job, || {
+        finish(snapshot, migration, open.direction)
+    })
+    .await?;
+    Ok(note)
 }

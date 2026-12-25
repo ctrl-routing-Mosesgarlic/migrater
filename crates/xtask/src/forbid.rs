@@ -14,18 +14,33 @@ struct Config {
     format: u32,
     patterns: Vec<String>,
     exempt: Vec<String>,
+    names: Vec<String>,
 }
 
-pub(crate) fn load() -> Result<(Vec<String>, Vec<String>)> {
+fn load() -> Result<Config> {
     let config: Config = toml::from_str(&fs::read_to_string(".config/forbid.toml")?)?;
     if config.format != 1 || config.patterns.len() < 7 {
         return Err("incomplete .config/forbid.toml".into());
     }
-    Ok((config.patterns, config.exempt))
+    Ok(config)
+}
+
+impl Config {
+    /// The first banned marker on a line, ignoring the allowed file names.
+    fn banned(&self, line: &str) -> Option<&str> {
+        let line = self
+            .names
+            .iter()
+            .fold(line.to_owned(), |line, name| line.replace(name, ""));
+        self.patterns
+            .iter()
+            .find(|pattern| line.contains(pattern.as_str()))
+            .map(String::as_str)
+    }
 }
 
 pub(crate) fn check() -> Result {
-    let (patterns, exempt) = load()?;
+    let config = load()?;
     let output = Command::new("git")
         .args([
             "ls-files",
@@ -45,7 +60,7 @@ pub(crate) fn check() -> Result {
         .split('\0')
         .filter(|p| !p.is_empty())
     {
-        if exempt.iter().any(|e| e == path) {
+        if config.exempt.iter().any(|e| e == path) {
             continue;
         }
         let Ok(data) = fs::read(path) else { continue };
@@ -56,7 +71,7 @@ pub(crate) fn check() -> Result {
             continue;
         };
         for (line, content) in text.lines().enumerate() {
-            if let Some(pattern) = patterns.iter().find(|p| content.contains(p.as_str())) {
+            if let Some(pattern) = config.banned(content) {
                 found.push(format!("{path}:{}: banned marker `{pattern}`", line + 1));
             }
         }
@@ -73,9 +88,9 @@ mod tests {
     #[test]
     fn the_three_governing_documents_and_the_config_are_the_only_exemptions() -> crate::Result {
         std::env::set_current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))?;
-        let (_, exempt) = super::load()?;
+        let config = super::load()?;
         assert_eq!(
-            exempt,
+            config.exempt,
             [
                 "docs/migrater-build-rules.md",
                 "docs/MIGRATER_IMPLEMENTATION_GUIDE.md",
@@ -83,6 +98,13 @@ mod tests {
                 ".config/forbid.toml"
             ]
         );
+        // One file name may contain a marker; the marker itself may not
+        // appear next to it.
+        assert_eq!(config.names.len(), 1);
+        let (name, marker) = (&config.names[0], &config.patterns[0]);
+        assert!(name.contains(marker.as_str()));
+        assert_eq!(config.banned(&format!("see {name}")), None);
+        assert!(config.banned(&format!("{marker}: see {name}")).is_some());
         Ok(())
     }
 }

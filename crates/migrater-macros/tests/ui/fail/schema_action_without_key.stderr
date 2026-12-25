@@ -1,0 +1,5 @@
+error: write references(table.column) before on_delete and on_update
+ --> tests/ui/fail/schema_action_without_key.rs:4:30
+  |
+4 |             user_id: BigInt [on_delete(cascade)]
+  |                              ^^^^^^^^^

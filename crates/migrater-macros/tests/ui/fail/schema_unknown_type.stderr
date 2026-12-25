@@ -1,0 +1,5 @@
+error: unknown type; expected BigInt, Integer, Decimal, String, Text, Boolean, Timestamp, Date, Uuid, Json or Binary
+ --> tests/ui/fail/schema_unknown_type.rs:4:20
+  |
+4 |             total: Money
+  |                    ^^^^^
