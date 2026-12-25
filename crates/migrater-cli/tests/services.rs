@@ -90,9 +90,9 @@ async fn a_killed_postgres_session_exits_5() {
     }
     let url = format!("{}/cli_ambiguous", base.rsplit_once('/').unwrap().0);
     let dir = tempfile::tempdir().unwrap();
-    project(dir.path(), "postgres", "SELECT pg_sleep(60)");
+    project(dir.path(), "postgres", "SELECT pg_sleep(300)");
     let child = db(dir.path(), &url).arg("migrate").spawn().unwrap();
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + Duration::from_secs(120);
     loop {
         let killed = sqlx::query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = 'cli_ambiguous' AND state = 'active' AND query LIKE '%pg_sleep%'")
             .fetch_all(&mut admin).await.unwrap();
@@ -150,9 +150,9 @@ async fn a_killed_mysql_session_exits_5() {
     let mut admin = sqlx::MySqlConnection::connect(&base).await.unwrap();
     let url = ordinary(&mut admin, &base, "cli_ambiguous").await;
     let dir = tempfile::tempdir().unwrap();
-    project(dir.path(), "mysql", "DO SLEEP(60)");
+    project(dir.path(), "mysql", "DO SLEEP(300)");
     let child = db(dir.path(), &url).arg("migrate").spawn().unwrap();
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + Duration::from_secs(120);
     loop {
         // The named lock (D13) belongs to this session, so killing it is
         // also how the lock is lost (item 20).

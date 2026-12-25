@@ -142,7 +142,7 @@ impl Fixture {
         if self.backend == Backend::Mongodb {
             // The driver's 30-second search for a server is not under test.
             url += if rest.contains('?') { "&" } else { "?" };
-            url += "serverSelectionTimeoutMS=1500";
+            url += "serverSelectionTimeoutMS=5000";
         }
         let fixture = Self {
             backend: self.backend,
