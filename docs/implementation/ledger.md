@@ -60,6 +60,8 @@ The [ordered checklist](../MIGRATER_IMPLEMENTATION_GUIDE.md#15-ordered-build-che
 - The tag `v0.1.0` waits for green CI on the commit it will mark. `release.yml` runs only on pushes to `main`, so the tag starts no release; the test workflows do run on it.
 - CI on e20ddd9: `services` (all nine jobs) and `msrv` passed. `ci` passed every test and failed only in the ledger check, because the checkout held one commit; it now fetches the history. `platforms` failed on Linux; the log needs a login, but `two_competing_processes_apply_once` failed 4 times in 300 runs here, with the exit code 8 that D1 asks for, and now allows it. macOS stopped with a GitHub server error.
 - CI on cdeb169, on `main`: all 14 jobs in `ci`, `msrv`, `services` and `platforms` passed, and `release` was skipped as intended. That closed rows 09, 19, 20, 21 and 31.
+- CI on e684e32, a documents-only commit: `ci` failed only in the ledger check, because a semicolon touched a commit hash. The check now accepts punctuation: `ledger::a_commit_is_found_next_to_punctuation`. The macOS job was cancelled before its first step.
+- The owner finished every step of `TRY_IT.md` on MySQL on 2026-12-25. Each result was checked in the database.
 - Row 32 is the only one left. It waits for the owner.
 
 ## Verified so far

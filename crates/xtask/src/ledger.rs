@@ -39,9 +39,7 @@ pub(crate) fn check(packages: &[Value], text: &str) -> Result {
             return Err(format!("crate status disagrees with metadata: {name}").into());
         }
         if *state == "done" {
-            let hash = evidence
-                .split_whitespace()
-                .find(|v| (7..=40).contains(&v.len()) && v.bytes().all(|b| b.is_ascii_hexdigit()));
+            let hash = commit(evidence);
             let Some(hash) = hash else {
                 return Err(format!("missing commit for {id}").into());
             };
@@ -63,6 +61,18 @@ pub(crate) fn check(packages: &[Value], text: &str) -> Result {
     Ok(())
 }
 
+/// The commit a row names: 7 to 40 hexadecimal digits, with at least one
+/// letter so a run number is not one, whatever punctuation is around it.
+fn commit(evidence: &str) -> Option<&str> {
+    evidence
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .find(|v| {
+            (7..=40).contains(&v.len())
+                && v.bytes().all(|b| b.is_ascii_hexdigit())
+                && v.bytes().any(|b| b.is_ascii_alphabetic())
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -72,5 +82,18 @@ mod tests {
         let packages = [serde_json::json!({"name":"migrater-schema","dependencies":[]})];
         assert!(check(&packages, "").is_err());
         assert!(check(&packages, "| 01 | fixtures | done | R11 | cases |").is_err());
+    }
+
+    #[test]
+    fn a_commit_is_found_next_to_punctuation() {
+        for evidence in [
+            "R11 gate @ cdeb169",
+            "R11 gate @ cdeb169; CI green",
+            "R11 gate (cdeb169), on a clean checkout",
+        ] {
+            assert_eq!(commit(evidence), Some("cdeb169"), "{evidence}");
+        }
+        assert_eq!(commit("R11 gate; CI run 51753088546 green"), None);
+        assert_eq!(commit("R11 gate, no commit named"), None);
     }
 }
