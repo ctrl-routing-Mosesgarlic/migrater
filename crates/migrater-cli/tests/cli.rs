@@ -644,9 +644,10 @@ async fn two_competing_processes_apply_once() {
     for child in children {
         let output = child.wait_with_output().unwrap();
         // 0: applied, or found nothing to do. 4: another run won the race.
+        // 8: it looked while another run was writing, which D1 refuses.
         let code = output.status.code();
         assert!(
-            matches!(code, Some(0 | 4)),
+            matches!(code, Some(0 | 4 | 8)),
             "{code:?}: {}",
             String::from_utf8_lossy(&output.stderr)
         );
