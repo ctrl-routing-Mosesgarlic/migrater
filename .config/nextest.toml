@@ -9,3 +9,13 @@ slow-timeout = { period = "120s", terminate-after = 3 }
 
 [profile.ci.junit]
 path = "junit.xml"
+
+# These tests build whole projects with Cargo. One at a time, because they
+# share build folders and the package cache, and with time for a cold build.
+[test-groups]
+builds = { max-threads = 1 }
+
+[[profile.default.overrides]]
+filter = "binary(install) | binary(native) | binary(ui)"
+test-group = "builds"
+slow-timeout = { period = "300s", terminate-after = 4 }
