@@ -2,7 +2,7 @@
 
 Migrater is a schema-migration library for Rust, with one command, `cargo db`, for SQLite, PostgreSQL, MySQL and MongoDB. Migrations are written in Rust, TOML or SQL, and a project can mix them. Start with the [quickstart](docs/user/quickstart.md).
 
-It is not released yet. The [ledger](docs/implementation/ledger.md) tracks the 32 items of the [implementation guide](docs/MIGRATER_IMPLEMENTATION_GUIDE.md), and [the owner's list](docs/implementation/OWNER_TODO.md) says what is left to do by hand.
+It is not released yet. The [ledger](docs/implementation/ledger.md) tracks the 32 items of the [implementation guide](docs/MIGRATER_IMPLEMENTATION_GUIDE.md), and [the owner's list](docs/implementation/OWNER_TODO.md) says what is left to do by hand. Every change follows [the same steps](docs/UPDATING.md).
 
 From this directory, run the following with Rust, Cargo, Git and a C compiler for bundled SQLite.
 

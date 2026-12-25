@@ -62,6 +62,8 @@ The [ordered checklist](../MIGRATER_IMPLEMENTATION_GUIDE.md#15-ordered-build-che
 - CI on cdeb169, on `main`: all 14 jobs in `ci`, `msrv`, `services` and `platforms` passed, and `release` was skipped as intended. That closed rows 09, 19, 20, 21 and 31.
 - CI on e684e32, a documents-only commit: `ci` failed only in the ledger check, because a semicolon touched a commit hash. The check now accepts punctuation: `ledger::a_commit_is_found_next_to_punctuation`. The macOS job was cancelled before its first step.
 - The owner finished every step of `TRY_IT.md` on MySQL on 2026-12-25. Each result was checked in the database.
+- CI on 30d736a: `ci`, `msrv`, all nine `services` jobs, and Linux and Windows passed. The macOS job never started: GitHub reported "The job was not acquired by Runner of type hosted even after multiple attempts" and a shortage of macOS machines. It counts as not run, not as green.
+- [How to update Migrater](../UPDATING.md) now holds the steps for every change, for people and AI models.
 - Row 32 is the only one left. It waits for the owner.
 
 ## Verified so far

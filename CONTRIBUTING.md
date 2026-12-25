@@ -1,5 +1,7 @@
 # Contributing
 
+[How to update Migrater](docs/UPDATING.md) gives the steps for every change, in order. This page explains the tools they use.
+
 ## The gate
 
 Run from the workspace root after every change (rule R11). Everything must pass.
