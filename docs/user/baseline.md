@@ -6,6 +6,8 @@
 - every table, column, index and collection those migrations create exists, as `schema:inspect` sees it;
 - every migration's effect can be checked: a raw SQL step must declare the objects it creates with `owns`.
 
+Functions, policies, grants, roles, rows and objects in other schemas cannot be checked. If you know that the database matches such migrations, add `--accept-unverified`. Migrater then checks what it can, names the migrations it takes on your word, and records them. If your word is wrong, later migrations may fail, because Migrater believes those effects are there.
+
 Data is never touched. After a baseline, later migrations apply normally, and the adopted objects become managed, so `migrate:fresh` may drop them.
 
 Typical adoption of a database built by another tool: write migrations that describe the current schema, run `cargo db migrate:validate --offline`, then `cargo db baseline --version <last> --confirm`.

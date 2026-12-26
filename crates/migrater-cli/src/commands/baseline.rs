@@ -4,7 +4,12 @@ use migrater::{Result, Version};
 use super::Context;
 use crate::output::{Line, Outcome};
 
-pub async fn run(context: &Context<'_>, version: u64, confirm: bool) -> Result<Outcome> {
+pub async fn run(
+    context: &Context<'_>,
+    version: u64,
+    accept_unverified: bool,
+    confirm: bool,
+) -> Result<Outcome> {
     let version = Version::new(version)?;
     let database = context.database(confirm, false).await?;
     let registry = database.registry()?;
@@ -15,7 +20,16 @@ pub async fn run(context: &Context<'_>, version: u64, confirm: bool) -> Result<O
         None,
         &[format!("history up to {version}")],
     );
-    let names = database.baseline(&registry, version).await?;
+    let adopted = database
+        .adopt(&registry, version, accept_unverified)
+        .await?;
+    if !adopted.unverified.is_empty() {
+        context.printer.warn(&format!(
+            "warning: recorded on your word, not checked: {}",
+            adopted.unverified.join(", ")
+        ));
+    }
+    let names = adopted.names;
     context.printer.say(&format!(
         "Recorded {} migration(s) as applied in batch 1: {}",
         names.len(),

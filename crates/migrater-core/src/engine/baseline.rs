@@ -18,6 +18,29 @@ pub async fn baseline(
     context: &RunContext,
     up_to: Version,
 ) -> Result<Vec<String>> {
+    adopt(registry, driver, context, up_to, false)
+        .await
+        .map(|adopted| adopted.names)
+}
+
+/// What [`adopt`] recorded.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Adopted {
+    pub names: Vec<String>,
+    /// Those with an effect the schema cannot show, taken on a person's word.
+    pub unverified: Vec<String>,
+}
+
+/// Like [`baseline`]. With `accept_unverified`, migrations whose effect
+/// cannot be checked, such as raw SQL without `owns`, are recorded because
+/// the person says they match. Whatever can be checked is still checked.
+pub async fn adopt(
+    registry: &Registry,
+    driver: &dyn DynDriver,
+    context: &RunContext,
+    up_to: Version,
+    accept_unverified: bool,
+) -> Result<Adopted> {
     context.policy.check_destructive("baseline")?;
     let compiled = plan::select(registry.compile()?, Some(driver.backend()));
     let ordered = plan::order(compiled)?;
@@ -26,34 +49,36 @@ pub async fn baseline(
         return Err(Error::Baseline(format!("no migration has version {up_to}")));
     }
     let mut session = driver.session().await.map_err(Error::Driver)?;
-    let outcome = locked(session.as_mut(), context, &chosen).await;
+    let outcome = locked(session.as_mut(), context, &chosen, accept_unverified).await;
     let closed = session.close().await.map_err(Error::Driver);
-    let names = outcome?;
+    let adopted = outcome?;
     closed?;
-    Ok(names)
+    Ok(adopted)
 }
 
 async fn locked(
     session: &mut dyn DynSession,
     context: &RunContext,
     chosen: &[&Compiled],
-) -> Result<Vec<String>> {
+    accept_unverified: bool,
+) -> Result<Adopted> {
     session
         .lock(&context.metadata.run_id, &context.policy.lock)
         .await
         .map_err(Error::Driver)?;
-    let result = record(session, context, chosen).await;
+    let result = record(session, context, chosen, accept_unverified).await;
     let unlocked = session.unlock().await.map_err(Error::Driver);
-    let names = result?;
+    let adopted = result?;
     unlocked?;
-    Ok(names)
+    Ok(adopted)
 }
 
 async fn record(
     session: &mut dyn DynSession,
     context: &RunContext,
     chosen: &[&Compiled],
-) -> Result<Vec<String>> {
+    accept_unverified: bool,
+) -> Result<Adopted> {
     let snapshot = session.snapshot().await.map_err(Error::Driver)?;
     if !snapshot.applied.is_empty() || !snapshot.open.is_empty() {
         return Err(Error::Baseline(
@@ -62,18 +87,29 @@ async fn record(
         ));
     }
     let schema = session.inspect().await.map_err(Error::Driver)?;
-    let mut problems = Vec::new();
+    let mut wrong = Vec::new();
+    let mut unverified: Vec<String> = Vec::new();
     for migration in chosen {
         for operation in &migration.up {
-            if let Err(problem) = verify(&schema, operation) {
-                problems.push(format!("{}: {problem}", migration.meta.name));
+            let name = &migration.meta.name;
+            match verify(&schema, operation) {
+                Ok(true) => {}
+                Ok(false) if unverified.contains(name) => {}
+                Ok(false) => unverified.push(name.clone()),
+                Err(problem) => wrong.push(format!("{name}: {problem}")),
             }
         }
     }
-    if !problems.is_empty() {
+    if !wrong.is_empty() {
         return Err(Error::Baseline(format!(
             "the database does not match the migrations: {}",
-            problems.join("; ")
+            wrong.join("; ")
+        )));
+    }
+    if !unverified.is_empty() && !accept_unverified {
+        return Err(Error::Baseline(format!(
+            "the schema cannot show whether these ran: {}. They hold raw SQL without `owns`, native code or changes to data or keys. If you know that the database matches them, add --accept-unverified",
+            unverified.join(", ")
         )));
     }
     let mut tx = session.begin().await.map_err(Error::Driver)?;
@@ -111,11 +147,15 @@ async fn record(
             return Err(Error::Driver(error));
         }
     }
-    Ok(chosen.iter().map(|m| m.meta.name.clone()).collect())
+    Ok(Adopted {
+        names: chosen.iter().map(|m| m.meta.name.clone()).collect(),
+        unverified,
+    })
 }
 
-/// Checks that the schema shows an operation's effect.
-fn verify(schema: &SchemaSnapshot, operation: &Operation) -> std::result::Result<(), String> {
+/// Whether the schema shows an operation's effect: `true` when it does,
+/// `false` when it never could, an error when it should and does not.
+fn verify(schema: &SchemaSnapshot, operation: &Operation) -> std::result::Result<bool, String> {
     let table = |name: &str| schema.find(ObjectKind::Table, name);
     match operation {
         Operation::CreateTable(t) => {
@@ -126,23 +166,23 @@ fn verify(schema: &SchemaSnapshot, operation: &Operation) -> std::result::Result
                     return Err(format!("column {}.{} is missing", t.name, column.name));
                 }
             }
-            Ok(())
+            Ok(true)
         }
         Operation::AddColumn { table: t, column } => match table(t.as_str()) {
-            Some(found) if found.columns.iter().any(|c| c.name == column.name.as_str()) => Ok(()),
+            Some(found) if found.columns.iter().any(|c| c.name == column.name.as_str()) => Ok(true),
             _ => Err(format!("column {t}.{} is missing", column.name)),
         },
         Operation::CreateIndex(index) => match schema.index(index.name.as_str()) {
-            Some(found) if found.valid => Ok(()),
+            Some(found) if found.valid => Ok(true),
             _ => Err(format!("index {} is missing or invalid", index.name)),
         },
         Operation::CreateCollection(c) => schema
             .find(ObjectKind::Collection, c.name.as_str())
-            .map(|_| ())
+            .map(|_| true)
             .ok_or_else(|| format!("collection {} is missing", c.name)),
         Operation::CreateDocumentIndex(index) => schema
             .index(index.name.as_str())
-            .map(|_| ())
+            .map(|_| true)
             .ok_or_else(|| format!("index {} is missing", index.name)),
         Operation::RawSql(raw) if !raw.owns.is_empty() => {
             for owned in &raw.owns {
@@ -154,11 +194,8 @@ fn verify(schema: &SchemaSnapshot, operation: &Operation) -> std::result::Result
                     return Err(format!("{owned} is missing"));
                 }
             }
-            Ok(())
+            Ok(true)
         }
-        other => Err(format!(
-            "{} cannot be verified against the schema; baseline only adopts migrations whose effects can be checked",
-            other.kind()
-        )),
+        _ => Ok(false),
     }
 }

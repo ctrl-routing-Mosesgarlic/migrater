@@ -16,6 +16,8 @@ pub struct Invocation {
     pub version: Option<u64>,
     pub recover: Option<RecoverAction>,
     pub name: Option<String>,
+    /// `baseline --accept-unverified`.
+    pub accept_unverified: bool,
     /// `recover --migration NAME`.
     pub migration: Option<String>,
     pub connection: Option<String>,
@@ -69,6 +71,7 @@ pub fn parse(command: &str, arguments: &[String]) -> Result<Invocation, String> 
             "--seed" => parsed.seed = true,
             "--allow-out-of-order" => parsed.allow_out_of_order = true,
             "--confirm" => parsed.confirm = true,
+            "--accept-unverified" => parsed.accept_unverified = true,
             "--offline" => parsed.offline = true,
             "--rerun" => parsed.rerun = true,
             "--resume" => set_recover(&mut parsed, RecoverAction::Resume)?,

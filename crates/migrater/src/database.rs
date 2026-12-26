@@ -186,6 +186,24 @@ impl Database {
         .await
     }
 
+    /// Like [`Database::baseline`]; with `accept_unverified`, on a person's
+    /// word for what the schema cannot show.
+    pub async fn adopt(
+        &self,
+        registry: &Registry,
+        version: Version,
+        accept_unverified: bool,
+    ) -> Result<migrater_core::Adopted> {
+        migrater_core::adopt(
+            registry,
+            self.driver()?.as_ref(),
+            &self.context.next_run(),
+            version,
+            accept_unverified,
+        )
+        .await
+    }
+
     /// Runs seeders. Refuses while migrations are pending.
     pub async fn seed(
         &self,

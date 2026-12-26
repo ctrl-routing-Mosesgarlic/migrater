@@ -163,6 +163,10 @@ pub enum Command {
     Baseline {
         #[arg(long)]
         version: u64,
+        /// Also record migrations whose effect the schema cannot show, such
+        /// as raw SQL without `owns`: you say that the database matches.
+        #[arg(long)]
+        accept_unverified: bool,
         #[command(flatten)]
         confirm: Confirm,
     },
@@ -329,7 +333,12 @@ impl Command {
                     args.extend(["--migration".to_owned(), name.clone()]);
                 }
             }
-            Self::Baseline { version, confirm } => {
+            Self::Baseline {
+                version,
+                accept_unverified,
+                confirm,
+            } => {
+                flag(*accept_unverified, "--accept-unverified");
                 flag(confirm.confirm, "--confirm");
                 args.extend(["--version".to_owned(), version.to_string()]);
             }

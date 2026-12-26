@@ -139,9 +139,11 @@ async fn dispatch(context: &Context<'_>, command: &Command) -> migrater::Result<
             migration,
             confirm,
         } => commands::recover::run(context, action, migration.as_deref(), confirm.confirm).await,
-        Command::Baseline { version, confirm } => {
-            commands::baseline::run(context, *version, confirm.confirm).await
-        }
+        Command::Baseline {
+            version,
+            accept_unverified,
+            confirm,
+        } => commands::baseline::run(context, *version, *accept_unverified, confirm.confirm).await,
         Command::Inspect => commands::inspect::run(context).await,
         Command::Debug => commands::debug::run(context).await,
         Command::Seed {

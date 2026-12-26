@@ -1447,6 +1447,38 @@ async fn runs_at_once_all_succeed(fixture: Fixture) {
     assert_eq!(fixture.history().await, 2);
 }
 
+// M7: what cannot be checked needs a person's word, and only that. What can
+// be checked still is.
+async fn baseline_takes_a_persons_word_only_for_what_it_cannot_check(fixture: Fixture) {
+    let table = create(&fixture, 20_260_101_000_001, "users");
+    let mut unseen = create(&fixture, 20_260_101_000_002, "unseen");
+    unseen.up = if fixture.sql() {
+        vec![Operation::raw_sql("INSERT INTO users (id) VALUES (7)")]
+    } else {
+        let mut schema = Schema::default();
+        schema.set_validator("users", None).unwrap();
+        schema.into_operations()
+    };
+    let all = registry(vec![table, unseen]);
+    let version = Version::new(20_260_101_000_002).unwrap();
+    let database = fixture.database().await;
+    // `users` is missing, and that no word can replace.
+    let error = database.adopt(&all, version, true).await.unwrap_err();
+    assert!(error.to_string().contains("users is missing"), "{error}");
+    fixture.unmanaged("users").await;
+    let error = database.baseline(&all, version).await.unwrap_err();
+    let text = error.to_string();
+    assert!(
+        text.contains("unseen") && text.contains("--accept-unverified"),
+        "{text}"
+    );
+    assert_eq!(fixture.history().await, 0);
+    let adopted = database.adopt(&all, version, true).await.unwrap();
+    assert_eq!(adopted.names, ["users", "unseen"]);
+    assert_eq!(adopted.unverified, ["unseen"]);
+    assert!(database.migrate(&all).await.unwrap().applied.is_empty());
+}
+
 /// An error and everything that caused it, one line each.
 fn chain(error: &Error) -> String {
     let mut text = error.to_string();
@@ -1816,6 +1848,7 @@ macro_rules! suite {
             case!(a_lost_connection_is_an_ambiguous_outcome);
             case!(an_unreachable_server_is_a_database_error);
             case!(a_named_step_can_be_marked_in_production);
+            case!(baseline_takes_a_persons_word_only_for_what_it_cannot_check);
             case!(a_failed_resume_can_be_resumed);
             case!(a_fresh_killed_anywhere_never_disagrees);
             case!(a_fresh_stopped_anywhere_never_disagrees);

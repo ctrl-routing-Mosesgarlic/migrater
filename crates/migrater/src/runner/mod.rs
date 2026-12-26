@@ -367,7 +367,10 @@ async fn run(invocation: &Invocation, native: Registry) -> Result<Done> {
                     .version
                     .ok_or_else(|| Error::Baseline("baseline needs --version".into()))?,
             )?;
-            let names = database.baseline(&registry, version).await?;
+            let names = database
+                .adopt(&registry, version, invocation.accept_unverified)
+                .await?
+                .names;
             Ok(done(
                 names
                     .into_iter()

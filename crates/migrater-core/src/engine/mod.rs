@@ -10,7 +10,7 @@ mod seed;
 
 use migrater_schema::Operation;
 
-pub use baseline::baseline;
+pub use baseline::{Adopted, adopt, baseline};
 use execute::{Executor, Work};
 pub use recover::{RecoverAction, Resolved, recover, recover_named};
 pub use seed::{SeedOptions, SeedReport, preview as seed_preview, seed};
