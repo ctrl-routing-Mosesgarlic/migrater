@@ -1904,7 +1904,7 @@ checksum = "c2a86d3146ed3995b5913c414f6664344b9617457320782e64f0bb44afd49d74"
 
 [[package]]
 name = "migrater"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "migrater-core",
  "migrater-macros",
@@ -1920,7 +1920,7 @@ dependencies = [
 
 [[package]]
 name = "migrater-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "assert_cmd",
  "clap",
@@ -1939,7 +1939,7 @@ dependencies = [
 
 [[package]]
 name = "migrater-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "jsonschema",
  "migrater-schema",
@@ -1957,7 +1957,7 @@ dependencies = [
 
 [[package]]
 name = "migrater-macros"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "migrater",
  "proc-macro-crate",
@@ -1969,7 +1969,7 @@ dependencies = [
 
 [[package]]
 name = "migrater-nosql"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "migrater-core",
  "migrater-schema",
@@ -1980,14 +1980,14 @@ dependencies = [
 
 [[package]]
 name = "migrater-schema"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "thiserror",
 ]
 
 [[package]]
 name = "migrater-sql"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "migrater-core",
  "migrater-schema",
@@ -1999,7 +1999,7 @@ dependencies = [
 
 [[package]]
 name = "migrater-testkit"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "clap",
  "jsonschema",
@@ -3943,7 +3943,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "serde_json",

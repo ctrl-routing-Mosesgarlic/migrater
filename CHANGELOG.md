@@ -4,6 +4,33 @@ All notable changes are recorded here. The format follows Keep a Changelog, and 
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-26
+
+Corrections found by the first project to use 0.1.0. A database migrated with 0.1.0 keeps working: nothing in its history, its checksums or Migrater's own tables changes.
+
+### Fixed
+
+- `migrate:fresh` could empty the history and leave the tables. It now refuses, before it writes, when an object from raw SQL would stay and could not be created again, and the dry run says so too. On PostgreSQL the whole fresh is one transaction, as far as the migrations allow. On MySQL and MongoDB, `recover --resume --confirm` finishes one that was interrupted.
+- An error named a line of PostgreSQL's own source code, or on MySQL a line counted from the start of one statement. It now names the line in the migration, or none.
+- `migrate:validate --offline` asked for the database address.
+- An interrupted step could not be resolved in production. `recover --mark-applied` and `--mark-rolled-back` now accept `--migration NAME --confirm` there.
+- Of several `migrate` runs at once, all but one ended with exit 4. They now wait, find nothing to do and succeed.
+- After a killed SQLite run, every command refused with exit 8 for good. A command that writes now clears it.
+- A failure started with what had succeeded, and gave the reason twice. It now starts with what failed and why.
+- A bad name in the configuration did not say which setting it was.
+
+### Added
+
+- `baseline --accept-unverified` adopts a database whose raw SQL the schema cannot show, on your word.
+- `migrater::embedded_files` applies the project's folder and fails if it is empty. `migrater::embedded` logs a warning about files it leaves out. The documentation shows how to compile SQL files into a program.
+- `cargo install migrater-cli --no-default-features --features postgres` builds the command for one database.
+- `migrate:validate` warns about statements that cannot run in a transaction, such as `CREATE INDEX CONCURRENTLY` and `VACUUM`.
+
+### Changed
+
+- `recover --mark-rolled-back` refuses an interrupted `migrate:fresh` that had already dropped something, because history and tables would disagree. Use `--resume`.
+- For library users: what a database says now arrives as `StatementError`. The SQLx error is inside it, as `driver_error()`.
+
 ## [0.1.0] - 2026-12-25
 
 The first version.

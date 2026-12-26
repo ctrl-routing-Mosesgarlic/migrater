@@ -52,12 +52,18 @@ The [ordered checklist](../MIGRATER_IMPLEMENTATION_GUIDE.md#15-ordered-build-che
 - Servers: PostgreSQL 15.19, 16.15, 17.11, 18.6 and 19rc1; MySQL 8.4.11 and 9.7.2; MongoDB 8.3.13 as a replica set and standalone.
 - Gate tools from Nix: cargo-nextest 0.9.149, cargo-hack 0.6.46, cargo-deny 0.20.2 (CI pins its versions in `.config/tools.toml`).
 
+## 0.1.1, 2026-12-26
+
+- `v0.1.0` marks e216e95, where all 14 jobs passed.
+- The first project to use it reported 11 faults. [Faults found in 0.1.0](faults-0.1.0.md) gives the result, the commit and the test of each, and of one more that was found on the way. They touch rows 14, 15, 17, 18, 22, 29 and 30, which stay `done` on the proof they name.
+- 0.1.1 has passed locally so far and waits for CI.
+
 ## Changes after the audit, 2026-12-25
 
 - `make:migration --format rust` left its new file behind when `mod.rs` or `registry.rs` lacked a marker comment, and then pointed to `migrater.toml`. Fixed, with `cli::a_missing_marker_leaves_nothing_behind_and_names_its_file` (row 05).
 - `cargo db migrate status` now suggests `migrate:status`, still with exit code 2: `cli::a_word_after_migrate_suggests_the_real_command` (row 03).
 - The owner's hands-on test on MySQL found that a column's `references` made no foreign key on MySQL 8.4, which ignores the inline form. Fixed: the key is now a clause of its own, and `change_column` refuses a reference it would have dropped. Tests: `services::*::column_references_are_enforced` (row 20), `validate::a_changed_column_cannot_take_a_reference` (row 07).
-- The tag `v0.1.0` waits for green CI on the commit it will mark; the owner's hands-on test, which it also waited for, is finished. `release.yml` runs only on pushes to `main`, so the tag starts no release; the test workflows do run on it.
+- The tag `v0.1.0` marks e216e95, where CI is green. `release.yml` runs only on pushes to `main`, so the tag starts no release; the test workflows do run on it.
 - CI on e20ddd9: `services` (all nine jobs) and `msrv` passed. `ci` passed every test and failed only in the ledger check, because the checkout held one commit; it now fetches the history. `platforms` failed on Linux; the log needs a login, but `two_competing_processes_apply_once` failed 4 times in 300 runs here, with the exit code 8 that D1 asks for, and now allows it. macOS stopped with a GitHub server error.
 - CI on cdeb169, on `main`: all 14 jobs in `ci`, `msrv`, `services` and `platforms` passed, and `release` was skipped as intended. That closed rows 09, 19, 20, 21 and 31.
 - CI on e684e32, a documents-only commit: `ci` failed only in the ledger check, because a semicolon touched a commit hash. The check now accepts punctuation: `ledger::a_commit_is_found_next_to_punctuation`. The macOS job was cancelled before its first step.
