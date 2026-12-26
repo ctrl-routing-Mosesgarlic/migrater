@@ -100,6 +100,32 @@ impl Database {
         Ok(Migrator::boxed(registry, driver, snapshot).with_context(self.context.next_run()))
     }
 
+    /// Applies what is pending. When another run got there first, it plans
+    /// again from the new history, so of several runs at once every one
+    /// succeeds and one applies.
+    pub async fn migrate(&self, registry: &Registry) -> Result<migrater_core::ExecutionReport> {
+        // Every new look means that another run made progress.
+        const LOOKS: u32 = 50;
+        for _ in 1..LOOKS {
+            match self.migrate_once(registry).await {
+                Err(Error::StalePlan) => {}
+                Err(Error::Driver(error)) if error.is::<migrater_core::ReadRefused>() => {}
+                done => return done,
+            }
+        }
+        self.migrate_once(registry).await
+    }
+
+    async fn migrate_once(&self, registry: &Registry) -> Result<migrater_core::ExecutionReport> {
+        self.prepare_to_write().await?;
+        self.migrator(registry.clone())
+            .await?
+            .validate()?
+            .plan()?
+            .execute()
+            .await
+    }
+
     /// Every migration with its state; all drift at once. Writes nothing.
     pub async fn status(&self, registry: &Registry) -> Result<Vec<StatusRow>> {
         migrater_core::status(registry, self.driver()?.as_ref()).await

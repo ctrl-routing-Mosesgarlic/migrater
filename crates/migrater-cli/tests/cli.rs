@@ -639,21 +639,16 @@ async fn two_competing_processes_apply_once() {
             .spawn()
             .unwrap()
     };
-    let children = [start(), start(), start(), start()];
-    let mut succeeded = 0;
-    for child in children {
+    // Every one succeeds: it applied, or it waited and found nothing to do.
+    for child in [start(), start(), start(), start()] {
         let output = child.wait_with_output().unwrap();
-        // 0: applied, or found nothing to do. 4: another run won the race.
-        // 8: it looked while another run was writing, which D1 refuses.
-        let code = output.status.code();
         assert!(
-            matches!(code, Some(0 | 4 | 8)),
-            "{code:?}: {}",
+            output.status.success(),
+            "{:?}: {}",
+            output.status,
             String::from_utf8_lossy(&output.stderr)
         );
-        succeeded += usize::from(code == Some(0));
     }
-    assert!(succeeded >= 1);
     let mut conn = sqlx::sqlite::SqliteConnectOptions::new()
         .filename(dir.path().join("var/dev.db"))
         .connect()

@@ -281,20 +281,24 @@ async fn run(invocation: &Invocation, native: Registry) -> Result<Done> {
             ))
         }
         "migrate" | "migrate:rollback" | "migrate:refresh" | "migrate:fresh" => {
-            if !invocation.dry_run {
-                database.prepare_to_write().await?;
-            }
-            let validated = database.migrator(registry.clone()).await?.validate()?;
-            let planned = match invocation.command.as_str() {
-                "migrate" => validated.plan()?,
-                "migrate:rollback" => validated.plan_rollback(invocation.steps.unwrap_or(1))?,
-                "migrate:refresh" => validated.plan_refresh()?,
-                _ => validated.plan_fresh().await?,
-            };
-            let report = if invocation.dry_run {
-                planned.dry_run()?
+            let report = if invocation.command == "migrate" && !invocation.dry_run {
+                database.migrate(&registry).await?
             } else {
-                planned.execute().await?
+                if !invocation.dry_run {
+                    database.prepare_to_write().await?;
+                }
+                let validated = database.migrator(registry.clone()).await?.validate()?;
+                let planned = match invocation.command.as_str() {
+                    "migrate" => validated.plan()?,
+                    "migrate:rollback" => validated.plan_rollback(invocation.steps.unwrap_or(1))?,
+                    "migrate:refresh" => validated.plan_refresh()?,
+                    _ => validated.plan_fresh().await?,
+                };
+                if invocation.dry_run {
+                    planned.dry_run()?
+                } else {
+                    planned.execute().await?
+                }
             };
             let mut result = done(lines(&report.steps));
             result.batch = report.batch;

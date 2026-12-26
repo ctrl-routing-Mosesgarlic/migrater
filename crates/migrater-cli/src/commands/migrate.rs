@@ -12,16 +12,13 @@ pub async fn run(
 ) -> Result<Outcome> {
     let database = context.database(false, allow_out_of_order).await?;
     let registry = database.registry()?;
-    if !dry_run {
-        database.prepare_to_write().await?;
-    }
-    let planned = database
-        .migrator(registry.clone())
-        .await?
-        .validate()?
-        .plan()?;
     if dry_run {
-        let report = planned.dry_run()?;
+        let report = database
+            .migrator(registry.clone())
+            .await?
+            .validate()?
+            .plan()?
+            .dry_run()?;
         print_plan(&context.printer, "apply", &report);
         return Ok(Outcome {
             dry_run: true,
@@ -30,7 +27,7 @@ pub async fn run(
             ..Outcome::default()
         });
     }
-    let report = planned.execute().await?;
+    let report = database.migrate(&registry).await?;
     let mut outcome = print_done(&context.printer, "Applied", &report);
     if seed {
         let seeded = super::seed::execute(context, &database, &registry, None, false).await?;

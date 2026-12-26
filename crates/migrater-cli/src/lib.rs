@@ -161,6 +161,9 @@ fn report_error(printer: &Printer, error: &migrater::Error) {
         ));
     }
     let hint = match error.kind() {
+        _ if matches!(error, migrater::Error::StalePlan) => Some(
+            "another run changed the history first; look at `cargo db migrate:status` before you run the command again",
+        ),
         migrater::FailureKind::Contention => {
             Some("another run is migrating this database; wait for it, then run the command again")
         }

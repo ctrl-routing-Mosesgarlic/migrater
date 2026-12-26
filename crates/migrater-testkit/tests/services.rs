@@ -1425,6 +1425,28 @@ async fn applied_or_applies(fixture: &Fixture) {
     applied_once(fixture, &TWO).await;
 }
 
+// M5: of several runs at once one applies, and the others wait, look again
+// and find nothing to do. None of them fails.
+async fn runs_at_once_all_succeed(fixture: Fixture) {
+    let all = registry(vec![
+        create(&fixture, 20_260_101_000_001, "users"),
+        create(&fixture, 20_260_101_000_002, "posts"),
+    ]);
+    let run = async || {
+        let mut config = fixture.config();
+        config.connection.lock_wait = Duration::from_secs(60);
+        Database::connect(config).await.unwrap().migrate(&all).await
+    };
+    let (a, b, c) = tokio::join!(run(), run(), run());
+    let mut applied: Vec<usize> = [a, b, c]
+        .into_iter()
+        .map(|report| report.unwrap().applied.len())
+        .collect();
+    applied.sort_unstable();
+    assert_eq!(applied, [0, 0, 2]);
+    assert_eq!(fixture.history().await, 2);
+}
+
 /// An error and everything that caused it, one line each.
 fn chain(error: &Error) -> String {
     let mut text = error.to_string();
@@ -1783,6 +1805,7 @@ macro_rules! suite {
             case!(reads_create_nothing);
             case!(the_session_is_closed_before_reporting);
             case!(competing_runners_apply_once);
+            case!(runs_at_once_all_succeed);
             case!(the_lock_is_free_after_a_failure);
             case!(fresh_drops_only_managed_objects);
             case!(rollback_refuses_unsafe_plans);
