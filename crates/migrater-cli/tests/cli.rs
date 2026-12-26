@@ -903,3 +903,52 @@ fn migrate_works_after_a_killed_sqlite_run() {
     let status = report(db(dir.path()).arg("migrate:status"), 0);
     assert_eq!(status["steps"][0]["state"], "applied");
 }
+
+// M3: `--offline` checks files, so it needs no address on any backend. The
+// same command without it still says what is missing.
+#[test]
+fn offline_validation_needs_no_database_address() {
+    for backend in ["postgres", "mysql", "mongodb"] {
+        let dir = tempfile::tempdir().unwrap();
+        db(dir.path())
+            .args(["init", "--backend", backend])
+            .assert()
+            .success();
+        let folder = dir.path().join("database/migrations");
+        let operation = if backend == "mongodb" {
+            "[[up]]\nop = \"create_collection\"\ncollection = \"users\"\n[[down]]\nop = \"drop_collection\"\ncollection = \"users\"\n"
+        } else {
+            USERS.split_once("name = \"create_users\"\n").unwrap().1
+        };
+        let file = folder.join("20261217000100_create_users.toml");
+        let text =
+            format!("format = 1\nversion = 20261217000100\nname = \"create_users\"\n{operation}");
+        std::fs::write(&file, &text).unwrap();
+        let validate = |offline: bool| {
+            let mut command = db(dir.path());
+            command.arg("migrate:validate").env_remove("DATABASE_URL");
+            if offline {
+                command.arg("--offline");
+            }
+            command.assert()
+        };
+        validate(true)
+            .success()
+            .stdout(predicate::str::contains("1 migration(s) valid (offline)"));
+        validate(false)
+            .code(7)
+            .stderr(predicate::str::contains("DATABASE_URL"));
+        // It still checks what the backend can run.
+        std::fs::write(
+            &file,
+            text.replace("format = 1", "format = 1\ntransaction = \"required\""),
+        )
+        .unwrap();
+        let checked = validate(true);
+        if backend != "postgres" {
+            checked
+                .code(3)
+                .stderr(predicate::str::contains("requires a transaction"));
+        }
+    }
+}

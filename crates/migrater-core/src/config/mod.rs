@@ -230,6 +230,20 @@ impl ResolvedConfig {
         })
     }
 
+    /// The same project for work that opens no connection, such as
+    /// `migrate:validate --offline`. The real URL is neither needed nor
+    /// read; the address that replaces it can never resolve.
+    #[must_use]
+    pub fn offline(mut self) -> Self {
+        if let Location::Url(_) = self.connection.location {
+            self.connection.location = Location::Url(UrlSource::Value(Secret::new(format!(
+                "{}://offline.invalid/offline",
+                self.connection.backend
+            ))));
+        }
+        self
+    }
+
     /// A remote project defined in code; the URL stays a secret.
     pub fn url(project: &str, backend: Backend, url: Secret) -> Result<Self> {
         crate::Name::new(project)?;

@@ -1,13 +1,18 @@
 //! `migrate:validate`: registry, graph and capabilities; with a connection,
 //! history drift too. Drafts are warnings. Writes nothing (D1).
-use migrater::Result;
+use migrater::{Database, Result};
 
 use super::Context;
 use crate::exit;
 use crate::output::{Line, Outcome};
 
 pub async fn run(context: &Context<'_>, offline: bool) -> Result<Outcome> {
-    let database = context.database(false, false).await?;
+    let database = if offline {
+        // Reads no address, so none has to be set.
+        Database::connect(context.config(false)?.offline()).await?
+    } else {
+        context.database(false, false).await?
+    };
     let registry = database.registry()?;
     let driver = database.driver()?;
     let validation = migrater::validate(&registry, driver.as_ref(), offline).await?;

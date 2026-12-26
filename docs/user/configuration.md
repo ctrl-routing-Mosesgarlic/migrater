@@ -29,7 +29,7 @@ schema = "public"
 - **Discovery:** `--config`, else `MIGRATER_CONFIG`, else the nearest `migrater.toml` walking up from the working directory. `migrater.toml` and `.migrater.toml` in one directory is an error.
 - **Precedence:** command-line flags, then `MIGRATER_CONNECTION`, `MIGRATER_MIGRATIONS` and `MIGRATER_LOCK_WAIT`, then the file, then defaults.
 - **Paths** resolve against the directory of the configuration file, never the working directory.
-- **Unknown keys are errors.** A literal `url` is refused with a message to use `url_env` (an environment variable name) or `url_file` (a file holding the URL). The URL is read only when a connection opens, so offline commands work without it, and it never appears in output.
+- **Unknown keys are errors.** A literal `url` is refused with a message to use `url_env` (an environment variable name) or `url_file` (a file holding the URL). The URL is read only when a connection opens, so `migrate:validate --offline`, `init` and `make:*` work without it, and it never appears in output.
 - **Every connection is validated**, not only the one in use.
 - `tls = "disabled"` turns TLS off for a remote PostgreSQL, MySQL or MongoDB connection and prints a warning on every run. Without it, remote servers need TLS with certificate verification; `localhost` and Unix sockets do not.
 - `environment` is `development`, `test`, `staging` or `production`. Unset means production.

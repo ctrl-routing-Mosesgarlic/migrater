@@ -220,7 +220,10 @@ async fn run(invocation: &Invocation, native: Registry) -> Result<Done> {
         allow_out_of_order: invocation.allow_out_of_order,
         ..Overrides::default()
     };
-    let config = ResolvedConfig::load(&overrides)?;
+    let mut config = ResolvedConfig::load(&overrides)?;
+    if invocation.offline {
+        config = config.offline();
+    }
     let files = DirectorySource::new(&config.migrations).load()?;
     let registry = native.merge(files);
     let confirm = invocation.confirm;

@@ -113,6 +113,18 @@ fn a_native_project_runs_and_names_a_missing_feature() {
         ),
     )
     .unwrap();
+    // Offline validation reaches the runner without an address (M3).
+    std::fs::write(
+        dir.join("offline.toml"),
+        config.replace("path = \"var/dev.db\"", "path = \"var/none/dev.db\""),
+    )
+    .unwrap();
+    let (code, _, stderr) = db(
+        &dir,
+        &["--config", "offline.toml", "migrate:validate", "--offline"],
+    );
+    assert_eq!(code, 0, "{stderr}");
+    assert!(!dir.join("var/none").exists());
     let (code, _, stderr) = db(&dir, &["--config", "postgres.toml", "migrate"]);
     assert_eq!(code, 7, "{stderr}");
     assert!(stderr.contains("`postgres` feature"), "{stderr}");
