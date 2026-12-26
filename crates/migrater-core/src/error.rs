@@ -258,3 +258,61 @@ pub struct LockBusy(pub Duration);
 #[derive(Debug, thiserror::Error)]
 #[error("connection lost: {0}")]
 pub struct ConnectionLost(pub String);
+
+/// What a database said about a statement it refused, without the driver's
+/// own wording. The line is the one in the text the person wrote.
+#[derive(Debug)]
+pub struct StatementError {
+    message: String,
+    line: Option<usize>,
+    in_file: bool,
+    source: DriverError,
+}
+
+impl StatementError {
+    /// `line` counts from 1 inside the statement the driver sent.
+    pub fn new(message: impl Into<String>, line: Option<usize>, source: DriverError) -> Self {
+        Self {
+            message: message.into(),
+            line,
+            in_file: false,
+            source,
+        }
+    }
+
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+
+    pub fn line(&self) -> Option<usize> {
+        self.line
+    }
+
+    /// The driver's own error. It is not part of the `source` chain, because
+    /// it says the same again, on PostgreSQL with a line number that belongs
+    /// to the server's code.
+    pub fn driver_error(&self) -> &DriverError {
+        &self.source
+    }
+
+    /// Counts the line from the start of the migration's text, given the
+    /// number of lines before the statement.
+    pub(crate) fn below(mut self, lines: usize) -> Self {
+        self.line = self.line.map(|line| line + lines);
+        self.in_file = true;
+        self
+    }
+}
+
+impl std::fmt::Display for StatementError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)?;
+        match self.line {
+            Some(line) if self.in_file => write!(f, ", at line {line}"),
+            Some(line) => write!(f, ", at line {line} of the statement"),
+            None => Ok(()),
+        }
+    }
+}
+
+impl std::error::Error for StatementError {}

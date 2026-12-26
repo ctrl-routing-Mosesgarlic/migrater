@@ -287,7 +287,7 @@ impl Session for MysqlSession {
         sqlx::raw_sql(AssertSqlSafe(statement.to_owned()))
             .execute(&mut self.conn)
             .await
-            .classified()?;
+            .classified_in(statement)?;
         Ok(())
     }
 
@@ -344,7 +344,7 @@ impl Tx for MysqlTx<'_> {
         sqlx::raw_sql(AssertSqlSafe(statement.to_owned()))
             .execute(&mut *self.conn)
             .await
-            .classified()?;
+            .classified_in(statement)?;
         Ok(())
     }
 

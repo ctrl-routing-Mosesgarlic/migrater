@@ -333,6 +333,10 @@ impl Executor<'_> {
                         .await
                         .map_err(failed)?;
                 }
+                (_, Operation::RawSql(_)) => tx
+                    .execute(operation)
+                    .await
+                    .map_err(|e| failed(journaled::below(e, 0)))?,
                 _ => tx.execute(operation).await.map_err(failed)?,
             }
         }

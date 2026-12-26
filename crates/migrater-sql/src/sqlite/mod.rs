@@ -13,7 +13,7 @@ use migrater_core::{
     Capability, Checksum, ConfigurationError, Driver, DriverError, HistoryChange, HistoryStore,
     JournalEntry, JournalStore, LockBusy, LockOutcome, LockPolicy, ManagedObject, RedactedTarget,
     ResolvedConfig, RunId, SchemaInspector, SchemaSnapshot, SeedRecord, SeedRow, Session, Snapshot,
-    Tx,
+    StatementError, Tx,
 };
 use migrater_schema::{Backend, Identifier, Operation};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection};
@@ -400,7 +400,7 @@ impl Session for SqliteSession {
         sqlx::raw_sql(AssertSqlSafe(statement.to_owned()))
             .execute(&mut self.conn)
             .await
-            .classified()?;
+            .classified_in(statement)?;
         Ok(())
     }
 
@@ -425,7 +425,10 @@ pub struct SqliteTx<'s> {
 /// `SQLITE_BUSY` before a transaction starts means another connection held
 /// the database for the whole busy timeout, and nothing was written.
 fn contended(error: DriverError, started: Instant) -> DriverError {
-    match error.downcast_ref::<sqlx::Error>() {
+    let cause = error
+        .downcast_ref::<StatementError>()
+        .and_then(|error| error.driver_error().downcast_ref::<sqlx::Error>());
+    match cause {
         Some(cause) if is_busy(cause) => Box::new(LockBusy(started.elapsed())),
         _ => error,
     }
@@ -489,7 +492,7 @@ impl Tx for SqliteTx<'_> {
         sqlx::raw_sql(AssertSqlSafe(statement.to_owned()))
             .execute(&mut *self.conn)
             .await
-            .classified()?;
+            .classified_in(statement)?;
         Ok(())
     }
 

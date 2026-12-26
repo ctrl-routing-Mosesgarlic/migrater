@@ -381,10 +381,10 @@ impl JournalStore for PostgresTx<'_> {
 impl Tx for PostgresTx<'_> {
     async fn execute(&mut self, operation: &Operation) -> Outcome<()> {
         for statement in self.dialect.render(operation)? {
-            sqlx::raw_sql(AssertSqlSafe(statement))
+            sqlx::raw_sql(AssertSqlSafe(statement.clone()))
                 .execute(&mut *self.conn)
                 .await
-                .classified()?;
+                .classified_in(&statement)?;
         }
         Ok(())
     }
@@ -393,7 +393,7 @@ impl Tx for PostgresTx<'_> {
         sqlx::raw_sql(AssertSqlSafe(statement.to_owned()))
             .execute(&mut *self.conn)
             .await
-            .classified()?;
+            .classified_in(statement)?;
         Ok(())
     }
 

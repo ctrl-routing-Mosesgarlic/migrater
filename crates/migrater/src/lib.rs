@@ -36,8 +36,8 @@ pub use migrater_core::{
     InspectedObject, LockPolicy, Migration, MigrationFormat, MigrationMeta, MigrationObserver,
     MigrationState, Migrator, Name, NoopObserver, Plan, Planned, ReadRefused, RecoverAction,
     RedactedTarget, Registry, Report, ResolvedConfig, Result, RunContext, SchemaSnapshot, Secret,
-    SeedOptions, SeedReport, Seeder, Session, Snapshot, Source, StatusRow, Step, StepReport,
-    StepState, TracingObserver, TransactionMode, Tx, Unvalidated, Validated, Version,
+    SeedOptions, SeedReport, Seeder, Session, Snapshot, Source, StatementError, StatusRow, Step,
+    StepReport, StepState, TracingObserver, TransactionMode, Tx, Unvalidated, Validated, Version,
     decode_source, discover_seeders, parse_seeder, parse_sql_pair, parse_toml,
     seed_preview as seed_dry_run, validate,
 };

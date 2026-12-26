@@ -34,7 +34,7 @@ pub use engine::{
 };
 pub use error::{
     ConfigurationError, ConnectionLost, DriverError, Error, FailureKind, LockBusy, ReadRefused,
-    Result,
+    Result, StatementError,
 };
 pub use guard::Environment;
 pub use history::{AppliedRow, HistoryChange, NewRow, OpenStep, Snapshot, StepResult};

@@ -12,7 +12,7 @@ use crate::driver::{Capability, DynDriver, DynSession};
 use crate::observe::Event;
 use crate::{
     ConnectionLost, Direction, DriverError, Error, HistoryChange, JournalEntry, Result, RunContext,
-    StepResult,
+    StatementError, StepResult,
 };
 
 /// What to run, and which open journal steps it takes over.
@@ -188,7 +188,31 @@ async fn statement(
         .1
         .get(offset)
         .ok_or("the driver rendered fewer statements than it previewed")?;
-    session.run(sql).await
+    session.run(sql).await.map_err(|error| match operation {
+        Operation::RawSql(raw) => below(error, lines_before(&raw.sql, &rendered.1[..=offset])),
+        _ => error,
+    })
+}
+
+/// How many lines of `text` come before the last of `statements`, which are
+/// pieces of it in order.
+fn lines_before(text: &str, statements: &[String]) -> usize {
+    let (mut start, mut end) = (0, 0);
+    for statement in statements {
+        if let Some(found) = text[end..].find(statement.as_str()) {
+            start = end + found;
+            end = start + statement.len();
+        }
+    }
+    text[..start].matches('\n').count()
+}
+
+/// Makes a database error count its line from the start of the file.
+pub(super) fn below(error: DriverError, lines: usize) -> DriverError {
+    match error.downcast::<StatementError>() {
+        Ok(error) => Box::new(error.below(lines)),
+        Err(error) => error,
+    }
 }
 
 /// Writes a history change and journal rows in one small transaction. The

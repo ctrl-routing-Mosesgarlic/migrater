@@ -15,7 +15,7 @@ pub(crate) async fn run(
     sqlx::raw_sql(AssertSqlSafe(statement.to_owned()))
         .execute(&mut *conn)
         .await
-        .classified()?;
+        .classified_in(statement)?;
     if statement.to_ascii_uppercase().contains("CONCURRENTLY") {
         let invalid: Vec<String> = sqlx::query_scalar(
             "SELECT c.relname FROM pg_index i

@@ -1060,6 +1060,55 @@ async fn column_references_are_enforced(fixture: Fixture) {
     fixture.execute("DELETE FROM users WHERE id = 2").await;
 }
 
+/// An error and everything that caused it, one line each.
+fn chain(error: &Error) -> String {
+    let mut text = error.to_string();
+    let mut source = std::error::Error::source(error);
+    while let Some(cause) = source {
+        text += &format!("\n{cause}");
+        source = cause.source();
+    }
+    text
+}
+
+// M1: PostgreSQL also sends the line of its own source file, and MySQL
+// counts from the start of one statement. Only the line in the migration
+// helps, so an error names that one or none.
+async fn a_database_error_names_the_line_of_the_file(fixture: Fixture) {
+    if !fixture.sql() {
+        return; // MongoDB runs commands, not a file of SQL.
+    }
+    let file = |sql: &str, transaction| {
+        let mut migration =
+            migrater::parse_sql_pair(20_260_101_000_001, "bad", sql, Some("SELECT 1;")).unwrap();
+        migration.meta.transaction = transaction;
+        migration
+    };
+    for transaction in [TransactionMode::Preferred, TransactionMode::Disabled] {
+        let fixture = fixture.another().await;
+        // `é` is two bytes: PostgreSQL counts characters.
+        let syntax = "-- é\nSELECT 1;\nSELECT 1;\n\n-- five\nCREATE\n  TABEL x();\n";
+        let error = migrate(&fixture, vec![file(syntax, transaction)])
+            .await
+            .unwrap_err();
+        let text = chain(&error);
+        assert!(text.contains("TABEL"), "{text}");
+        if fixture.backend == Backend::Sqlite {
+            assert!(!text.contains("at line"), "{text}");
+        } else {
+            assert!(text.contains("at line 7"), "{text}");
+            assert_eq!(text.matches("at line").count(), 1, "{text}");
+        }
+    }
+    // Nothing in the file to point at.
+    let fixture = fixture.another().await;
+    let twice = "CREATE TABLE a (id INT);\nCREATE TABLE a (id INT);\n";
+    let error = migrate(&fixture, vec![file(twice, TransactionMode::Preferred)])
+        .await
+        .unwrap_err();
+    assert!(!chain(&error).contains("at line"), "{}", chain(&error));
+}
+
 // Item 29: an observer sees the run and cannot change it, even by failing.
 async fn an_observer_cannot_change_the_outcome(fixture: Fixture) {
     let quiet = migrate(&fixture, vec![journaled(&fixture, &TWO)])
@@ -1382,6 +1431,7 @@ macro_rules! suite {
             case!(an_interrupted_fresh_is_finished_by_the_next);
             case!(one_handle_runs_many_times);
             case!(column_references_are_enforced);
+            case!(a_database_error_names_the_line_of_the_file);
             case!(an_observer_cannot_change_the_outcome);
             case!(cancellation_stops_at_a_safe_point_and_frees_the_lock);
             case!(rollback_spans_batches_and_a_failing_down_changes_nothing);

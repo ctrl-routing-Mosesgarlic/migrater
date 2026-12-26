@@ -1,19 +1,63 @@
 //! Error classification shared by the SQL drivers.
-use migrater_core::{ConnectionLost, DriverError};
+use migrater_core::{ConnectionLost, DriverError, StatementError};
 
 /// Turns a SQLx error into a driver error. A dropped connection becomes
-/// [`ConnectionLost`], so a journaled step is recorded as ambiguous.
+/// [`ConnectionLost`], so a journaled step is recorded as ambiguous, and
+/// what the database said becomes a [`StatementError`].
 pub(crate) fn classify(error: sqlx::Error) -> DriverError {
+    classify_in(error, None)
+}
+
+fn classify_in(error: sqlx::Error, statement: Option<&str>) -> DriverError {
     match error {
         sqlx::Error::Io(_)
         | sqlx::Error::WorkerCrashed
         | sqlx::Error::PoolClosed
         | sqlx::Error::Protocol(_) => Box::new(ConnectionLost(error.to_string())),
-        sqlx::Error::Database(ref db) if session_ended(db.as_ref()) => {
-            Box::new(ConnectionLost(error.to_string()))
+        sqlx::Error::Database(ref db) => {
+            let (message, line) = said(db.as_ref(), statement);
+            if session_ended(db.as_ref()) {
+                Box::new(ConnectionLost(message))
+            } else {
+                Box::new(StatementError::new(message, line, Box::new(error)))
+            }
         }
         other => Box::new(other),
     }
+}
+
+/// The database's own words, and the line in the statement it means. SQLx
+/// adds a line to PostgreSQL's words that is one of the server's source code.
+fn said(
+    error: &dyn sqlx::error::DatabaseError,
+    statement: Option<&str>,
+) -> (String, Option<usize>) {
+    #[cfg(feature = "postgres")]
+    if let Some(error) = error.try_downcast_ref::<sqlx::postgres::PgDatabaseError>() {
+        let line = match (error.position(), statement) {
+            (Some(sqlx::postgres::PgErrorPosition::Original(position)), Some(statement)) => {
+                let before = statement.chars().take(position.saturating_sub(1));
+                Some(1 + before.filter(|c| *c == '\n').count())
+            }
+            _ => None,
+        };
+        return (error.message().to_owned(), line);
+    }
+    #[cfg(feature = "mysql")]
+    if let Some(error) = error.try_downcast_ref::<sqlx::mysql::MySqlDatabaseError>() {
+        let text = error.to_string();
+        // Only a syntax error (1064) ends with a line, counted from the
+        // start of the statement.
+        if error.number() == 1064
+            && let Some((message, line)) = text.rsplit_once(" at line ")
+            && let Ok(line) = line.parse()
+        {
+            return (message.to_owned(), Some(line));
+        }
+        return (text, None);
+    }
+    let _ = statement;
+    (error.to_string(), None)
 }
 
 /// Whether the server reported ending this session rather than refusing a
@@ -37,11 +81,18 @@ fn session_ended(error: &dyn sqlx::error::DatabaseError) -> bool {
 /// `?`-friendly: `.map_err(classify)`.
 pub(crate) trait Classify<T> {
     fn classified(self) -> Result<T, DriverError>;
+
+    /// With the text that was sent, to turn a position into a line.
+    fn classified_in(self, statement: &str) -> Result<T, DriverError>;
 }
 
 impl<T> Classify<T> for Result<T, sqlx::Error> {
     fn classified(self) -> Result<T, DriverError> {
         self.map_err(classify)
+    }
+
+    fn classified_in(self, statement: &str) -> Result<T, DriverError> {
+        self.map_err(|error| classify_in(error, Some(statement)))
     }
 }
 
