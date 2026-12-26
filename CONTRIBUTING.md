@@ -1,5 +1,11 @@
 # Contributing
 
+**Please open an issue, not a pull request.** Reports, questions and ideas from everyone are welcome in the [issues](https://github.com/ctrl-routing-Mosesgarlic/migrater/issues/new/choose). The owner and the people they invite make the changes, so a pull request from anyone else will be closed. If you have already found a fix, describe it in the issue.
+
+The rest of this page is for those who make the changes.
+
+## How to work
+
 [How to update Migrater](docs/UPDATING.md) gives the steps for every change, in order. This page explains the tools they use.
 
 ## The gate

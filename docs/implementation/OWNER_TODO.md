@@ -14,6 +14,22 @@ Commands run in the `migrater` folder unless a step says otherwise.
 | Read the CI result | all 14 jobs passed on `cdeb169`, which closed rows 09, 19, 20, 21 and 31 |
 | Put the repository URL in `Cargo.toml` | `repository = "https://github.com/ctrl-routing-Mosesgarlic/migrater"` is under `[workspace.package]`, and all seven published crates use it |
 
+## Let others open issues, but not pull requests
+
+**Why:** everyone may report faults, and only you and people you invite change the code. In a public repository nobody else can push, but anyone could still open a pull request.
+
+**Do:**
+
+1. Open <https://github.com/ctrl-routing-Mosesgarlic/migrater/settings>. Under **Features**, find **Pull requests** and select **Collaborators only**. Do not switch pull requests off: Dependabot and the release workflow use them.
+2. On the same page, leave **Issues** ticked.
+3. Open <https://github.com/ctrl-routing-Mosesgarlic/migrater/settings/access>. Only people who may change the code should be listed.
+4. Open <https://github.com/ctrl-routing-Mosesgarlic/migrater/settings/rules/new?target=branch>. Name it `main`, set **Enforcement status** to **Active**, add the default branch as the target, tick **Restrict deletions** and **Block force pushes**, and choose **Create**.
+5. Open <https://github.com/ctrl-routing-Mosesgarlic/migrater/settings/rules/new?target=tag>. Name it `versions`, set it to **Active**, add the pattern `v*` as the target, tick **Restrict updates**, **Restrict deletions** and **Block force pushes**, and choose **Create**. A published version tag can then never move.
+
+6. Open <https://github.com/ctrl-routing-Mosesgarlic/migrater/settings/security_analysis> and enable **Private vulnerability reporting**. `SECURITY.md` sends people to that form, and it exists only once this is on.
+
+**Check:** in a private browser window, <https://github.com/ctrl-routing-Mosesgarlic/migrater/issues/new/choose> shows the two forms after signing in with another account, and that account cannot open a pull request.
+
 ## 1. Make a crates.io account and token
 
 **Why:** the first version of each crate has to be published by hand. Trusted publishing (step 3) only works for crates that already exist.
