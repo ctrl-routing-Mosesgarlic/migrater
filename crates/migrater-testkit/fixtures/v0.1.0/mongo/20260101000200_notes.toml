@@ -1,0 +1,9 @@
+format = 1
+version = 20260101000200
+name = "notes"
+[[up]]
+op = "create_collection"
+collection = "notes"
+[[down]]
+op = "drop_collection"
+collection = "notes"

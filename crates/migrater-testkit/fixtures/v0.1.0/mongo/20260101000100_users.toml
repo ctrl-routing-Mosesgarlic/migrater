@@ -1,0 +1,9 @@
+format = 1
+version = 20260101000100
+name = "users"
+[[up]]
+op = "create_collection"
+collection = "users"
+[[down]]
+op = "drop_collection"
+collection = "users"

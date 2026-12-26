@@ -1,0 +1,10 @@
+format = 1
+version = 20260101000100
+name = "users"
+[[up]]
+op = "create_table"
+table = "users"
+columns = [{ name = "id", type = "id" }, { name = "email", type = "string", len = 80, required = true, unique = true }]
+[[down]]
+op = "drop_table"
+table = "users"

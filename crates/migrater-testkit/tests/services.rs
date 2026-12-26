@@ -1531,6 +1531,107 @@ async fn a_statement_that_needs_no_transaction_is_warned_about(fixture: Fixture)
     migrate(&fixture, outside.to_vec()).await.unwrap();
 }
 
+/// A dump made by the released 0.1.0, and the migrations it had applied.
+fn released(file: &str) -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("fixtures/v0.1.0")
+        .join(file)
+}
+
+async fn restore(fixture: &Fixture) {
+    if fixture.sql() {
+        let dump = std::fs::read_to_string(released(&format!("{}.sql", fixture.backend))).unwrap();
+        fixture.execute(&dump).await;
+        return;
+    }
+    let dump: Document =
+        serde_json::from_str(&std::fs::read_to_string(released("mongodb.json")).unwrap()).unwrap();
+    let client = mongodb::Client::with_uri_str(&fixture.url).await.unwrap();
+    let db = client.default_database().unwrap();
+    for (name, collection) in &dump {
+        let collection = collection.as_document().unwrap();
+        let mut create = doc! { "create": name };
+        create.extend(collection.get_document("options").unwrap().clone());
+        db.run_command(create).await.unwrap();
+        let indexes = collection.get_array("indexes").unwrap();
+        if !indexes.is_empty() {
+            db.run_command(doc! { "createIndexes": name, "indexes": indexes })
+                .await
+                .unwrap();
+        }
+        let docs = collection.get_array("docs").unwrap();
+        if !docs.is_empty() {
+            db.run_command(doc! { "insert": name, "documents": docs })
+                .await
+                .unwrap();
+        }
+    }
+    client.shutdown().await;
+}
+
+// A database migrated with 0.1.0 keeps working: the same history and
+// checksums, and every command that changes it.
+async fn a_database_of_0_1_0_keeps_working(fixture: Fixture) {
+    let fixture = Fixture {
+        project: "upgrade".to_owned(),
+        ..fixture
+    };
+    restore(&fixture).await;
+    let folder = if fixture.sql() { "migrations" } else { "mongo" };
+    let files = migrater::DirectorySource::new(released(folder));
+    let all = migrater::Source::load(&files).unwrap();
+    let count = i64::try_from(all.len()).unwrap();
+    let database = fixture.database().await;
+    let states = async |database: &Database, all: &Registry| -> Vec<MigrationState> {
+        database
+            .status(all)
+            .await
+            .unwrap()
+            .iter()
+            .map(|row| row.state)
+            .collect()
+    };
+    assert!(
+        states(&database, &all)
+            .await
+            .iter()
+            .all(|s| *s == MigrationState::Applied),
+        "no checksum changed"
+    );
+    assert_eq!(fixture.history().await, count);
+    let nothing = database.migrate(&all).await.unwrap();
+    assert!(nothing.applied.is_empty());
+    // One more, the newest batch undone, and it again.
+    let more = all
+        .clone()
+        .with(create(&fixture, 20_260_201_000_001, "later"));
+    assert_eq!(database.migrate(&more).await.unwrap().applied.len(), 1);
+    let plan = database
+        .migrator(more.clone())
+        .await
+        .unwrap()
+        .validate()
+        .unwrap();
+    plan.plan_rollback(1).unwrap().execute().await.unwrap();
+    assert_eq!(fixture.history().await, count);
+    // Everything from the start, with the objects 0.1.0 recorded.
+    let plan = database
+        .migrator(more.clone())
+        .await
+        .unwrap()
+        .validate()
+        .unwrap();
+    plan.plan_fresh().await.unwrap().execute().await.unwrap();
+    assert_eq!(fixture.history().await, count + 1);
+    assert_eq!(fixture.user_objects().await, ["later", "notes", "users"]);
+    assert!(
+        states(&database, &more)
+            .await
+            .iter()
+            .all(|s| *s == MigrationState::Applied)
+    );
+}
+
 /// An error and everything that caused it, one line each.
 fn chain(error: &Error) -> String {
     let mut text = error.to_string();
@@ -1902,6 +2003,7 @@ macro_rules! suite {
             case!(a_named_step_can_be_marked_in_production);
             case!(baseline_takes_a_persons_word_only_for_what_it_cannot_check);
             case!(a_statement_that_needs_no_transaction_is_warned_about);
+            case!(a_database_of_0_1_0_keeps_working);
             case!(a_failed_resume_can_be_resumed);
             case!(a_fresh_killed_anywhere_never_disagrees);
             case!(a_fresh_stopped_anywhere_never_disagrees);
