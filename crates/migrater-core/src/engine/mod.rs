@@ -12,7 +12,7 @@ use migrater_schema::Operation;
 
 pub use baseline::baseline;
 use execute::{Executor, Work};
-pub use recover::{RecoverAction, recover};
+pub use recover::{RecoverAction, Resolved, recover, recover_named};
 pub use seed::{SeedOptions, SeedReport, preview as seed_preview, seed};
 
 use crate::plan::{self, Plan, StatusRow};

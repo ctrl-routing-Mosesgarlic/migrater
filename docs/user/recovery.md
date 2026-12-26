@@ -20,6 +20,8 @@ If a SQLite run is killed, reading commands exit with 8 until SQLite has undone 
 
 If a resume itself fails, fix the cause and run `cargo db recover --resume` again. It carries on from the statement that failed and does not repeat earlier ones.
 
+**In production** the two marks need the name of the migration you checked: `cargo db recover --mark-applied --migration add_phone --confirm`. They drop nothing, so this works without `allow_destructive`. Look at the database first: Migrater takes your word for it.
+
 Each choice writes a `recover` row to the journal naming it. A clean failure of a migration's first statement changed nothing, so it does not block the next run.
 
 PostgreSQL leaves an invalid index behind when a concurrent build fails. Migrater checks `pg_index.indisvalid` after every concurrent build and stops with the index name; drop it with `DROP INDEX CONCURRENTLY`, then `recover`.

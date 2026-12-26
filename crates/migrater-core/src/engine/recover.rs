@@ -51,14 +51,50 @@ pub async fn recover(
     context: &RunContext,
     action: RecoverAction,
 ) -> Result<Vec<Resolved>> {
-    if action != RecoverAction::Resume {
-        context
+    resolve(registry, driver, context, action, None).await
+}
+
+/// Like [`recover`], for the one migration the operator names. A mark drops
+/// nothing, so the name and `--confirm` are its guard, in production too
+/// (ADR 0025).
+pub async fn recover_named(
+    registry: &Registry,
+    driver: &dyn DynDriver,
+    context: &RunContext,
+    action: RecoverAction,
+    migration: &str,
+) -> Result<Vec<Resolved>> {
+    resolve(registry, driver, context, action, Some(migration)).await
+}
+
+async fn resolve(
+    registry: &Registry,
+    driver: &dyn DynDriver,
+    context: &RunContext,
+    action: RecoverAction,
+    named: Option<&str>,
+) -> Result<Vec<Resolved>> {
+    let command = format!("recover --{}", action.as_str());
+    match (action, named) {
+        (RecoverAction::Resume, _) => {}
+        (_, None) => context
             .policy
-            .check_destructive(&format!("recover --{}", action.as_str()))?;
+            .check_destructive(&command)
+            .map_err(|error| {
+                Error::Refused(format!(
+                    "{error}. Or check the database, then name the one migration you checked: {command} --migration NAME --confirm"
+                ))
+            })?,
+        (_, Some(name)) if !context.policy.confirmed => {
+            return Err(Error::Refused(format!(
+                "{command} --migration {name} refused: pass --confirm to run it"
+            )));
+        }
+        (_, Some(_)) => {}
     }
     let compiled = plan::select(registry.compile()?, Some(driver.backend()));
     let mut session = driver.session().await.map_err(Error::Driver)?;
-    let outcome = locked(session.as_mut(), driver, context, &compiled, action).await;
+    let outcome = locked(session.as_mut(), driver, context, &compiled, action, named).await;
     let closed = session.close().await.map_err(Error::Driver);
     let resolved = outcome?;
     closed?;
@@ -71,12 +107,13 @@ async fn locked(
     context: &RunContext,
     compiled: &[Compiled],
     action: RecoverAction,
+    named: Option<&str>,
 ) -> Result<Vec<Resolved>> {
     session
         .lock(&context.metadata.run_id, &context.policy.lock)
         .await
         .map_err(Error::Driver)?;
-    let result = resolve_all(session, driver, context, compiled, action).await;
+    let result = resolve_all(session, driver, context, compiled, action, named).await;
     let unlocked = session.unlock().await.map_err(Error::Driver);
     let resolved = result?;
     unlocked?;
@@ -89,6 +126,7 @@ async fn resolve_all(
     context: &RunContext,
     compiled: &[Compiled],
     action: RecoverAction,
+    named: Option<&str>,
 ) -> Result<Vec<Resolved>> {
     let snapshot = session.snapshot().await.map_err(Error::Driver)?;
     let mut open: Vec<Vec<OpenStep>> = Vec::new();
@@ -103,19 +141,30 @@ async fn resolve_all(
             None => open.push(vec![step.clone()]),
         }
     }
+    if let Some(named) = named {
+        let names: Vec<String> = open
+            .iter()
+            .map(|group| step_name(compiled, &group[0]))
+            .collect();
+        if !names.iter().any(|name| name == named) {
+            return Err(Error::Recover(if names.is_empty() {
+                format!("`{named}` is not interrupted; nothing is")
+            } else {
+                format!(
+                    "`{named}` is not interrupted; these are: {}",
+                    names.join(", ")
+                )
+            }));
+        }
+        open.retain(|group| step_name(compiled, &group[0]) == named);
+    }
     let mut resolved = Vec::new();
     for group in open {
         let step = &group[0];
         let migration = compiled
             .iter()
             .find(|m| m.meta.version.get() == step.version);
-        let name = migration.map_or_else(
-            || match step.version {
-                0 => "migrate:fresh".to_owned(),
-                version => version.to_string(),
-            },
-            |m| m.meta.name.clone(),
-        );
+        let name = step_name(compiled, step);
         let close = |note: &str| -> Vec<JournalEntry> {
             group.iter().map(|s| closing(s, action, note)).collect()
         };
@@ -156,6 +205,18 @@ async fn resolve_all(
     Ok(resolved)
 }
 
+/// What a person calls the work an open step belongs to.
+fn step_name(compiled: &[Compiled], step: &OpenStep) -> String {
+    match compiled
+        .iter()
+        .find(|m| m.meta.version.get() == step.version)
+    {
+        Some(migration) => migration.meta.name.clone(),
+        None if step.version == 0 => "migrate:fresh".to_owned(),
+        None => step.version.to_string(),
+    }
+}
+
 /// An interrupted `migrate:fresh` (version 0). Its drops cannot be undone, so
 /// once one has happened the only way that leaves history and tables in
 /// agreement is to finish the reset (ADR 0024).
@@ -166,6 +227,10 @@ async fn fresh(
     action: RecoverAction,
     close: impl Fn(&str) -> Vec<JournalEntry>,
 ) -> Result<String> {
+    // It dropped tables, so naming it does not replace the guards.
+    context
+        .policy
+        .check_destructive("recover of migrate:fresh")?;
     let inventory = session.inventory().await.map_err(Error::Driver)?;
     let schema = session.inspect().await.map_err(Error::Driver)?;
     let drops = super::fresh::managed_drops(&inventory, &schema);
@@ -187,11 +252,7 @@ async fn fresh(
                 "migrate:fresh has not dropped everything; use --resume, which drops the rest and empties the history".into(),
             ));
         }
-        // Finishing the reset drops tables, so it needs the same guards.
-        RecoverAction::Resume => context
-            .policy
-            .check_destructive("recover --resume of migrate:fresh")?,
-        RecoverAction::MarkApplied => {}
+        RecoverAction::Resume | RecoverAction::MarkApplied => {}
     }
     let note = "the reset is finished and the history is empty; run migrate";
     let job = Job {

@@ -29,8 +29,9 @@ pub use driver::{
     InspectedIndex, InspectedObject, JournalStore, SchemaInspector, SchemaSnapshot, Session, Tx,
 };
 pub use engine::{
-    Migrator, Planned, RecoverAction, SeedOptions, SeedReport, Unvalidated, Validated, Validation,
-    baseline, recover, seed as run_seeders, seed_preview, status, validate,
+    Migrator, Planned, RecoverAction, Resolved, SeedOptions, SeedReport, Unvalidated, Validated,
+    Validation, baseline, recover, recover_named, seed as run_seeders, seed_preview, status,
+    validate,
 };
 pub use error::{
     ConfigurationError, ConnectionLost, DriverError, Error, FailureKind, LockBusy, ReadRefused,

@@ -349,7 +349,10 @@ async fn run(invocation: &Invocation, native: Registry) -> Result<Done> {
                 }
                 return Ok(result);
             };
-            let resolved = database.recover(&registry, action).await?;
+            let resolved = match &invocation.migration {
+                Some(name) => database.recover_named(&registry, action, name).await?,
+                None => database.recover(&registry, action).await?,
+            };
             let mut result = done(Vec::new());
             result.notes = resolved;
             Ok(result)

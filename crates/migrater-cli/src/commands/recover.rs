@@ -1,12 +1,17 @@
 //! `recover`: resolve interrupted journaled steps (§8).
-use migrater::{MigrationState, RecoverAction, Result};
+use migrater::{Environment, MigrationState, RecoverAction, Result};
 
 use super::Context;
 use crate::args::RecoverArgs;
 use crate::exit;
 use crate::output::{Line, Outcome};
 
-pub async fn run(context: &Context<'_>, args: &RecoverArgs, confirm: bool) -> Result<Outcome> {
+pub async fn run(
+    context: &Context<'_>,
+    args: &RecoverArgs,
+    migration: Option<&str>,
+    confirm: bool,
+) -> Result<Outcome> {
     let database = context.database(confirm, false).await?;
     let registry = database.registry()?;
     let action = match (args.resume, args.mark_applied, args.mark_rolled_back) {
@@ -62,6 +67,12 @@ pub async fn run(context: &Context<'_>, args: &RecoverArgs, confirm: bool) -> Re
         printer
             .say("  cargo db recover --mark-applied --confirm    record the migration as finished");
         printer.say("  cargo db recover --mark-rolled-back --confirm  record it as not started");
+        if database.config().connection.environment == Environment::Production {
+            printer.say(&format!(
+                "In production, name the migration you checked: --migration {}",
+                open[0].name
+            ));
+        }
         return Ok(Outcome {
             code: exit::RECOVERY_REQUIRED,
             steps: open
@@ -78,7 +89,10 @@ pub async fn run(context: &Context<'_>, args: &RecoverArgs, confirm: bool) -> Re
     if action != RecoverAction::Resume {
         crate::guard::announce(printer, &database, "recover", None, &[]);
     }
-    let resolved = database.recover(&registry, action).await?;
+    let resolved = match migration {
+        Some(name) => database.recover_named(&registry, action, name).await?,
+        None => database.recover(&registry, action).await?,
+    };
     if resolved.is_empty() {
         printer.say("Nothing to recover.");
     }

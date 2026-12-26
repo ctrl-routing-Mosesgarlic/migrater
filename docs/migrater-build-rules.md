@@ -106,7 +106,7 @@ A crate may depend on another workspace crate only if (a) the edge is listed bel
   - A runner never starts another process that runs migrations, so a nested launch always meets a launcher that refuses.
 - **Files.** Generators create files with `create_new(true)`, reject names that are not `[a-z][a-z0-9_]{0,62}`, and refuse any resolved path outside the configured directory.
 - **Journal.** Every change Migrater makes to a target writes a journal row. On a transactional step it is in the same transaction. On a step that cannot be transactional, an `intent` row commits before the change and an `outcome` row after it (D9).
-- **Destructive commands** (`migrate:fresh`, `migrate:refresh`, `migrate:rollback`, `recover --mark-*`, `baseline`) need `--confirm`, a connection with `allow_destructive = true`, and an environment that is not `production`. An **unset environment counts as production**.
+- **Destructive commands** (`migrate:fresh`, `migrate:refresh`, `migrate:rollback`, `recover --mark-*`, `baseline`) need `--confirm`, a connection with `allow_destructive = true`, and an environment that is not `production`. An **unset environment counts as production**. `recover --mark-*` may instead name the one interrupted migration with `--migration`, plus `--confirm` (ADR 0025).
 
 ### R9. Tests
 - Every unit adds tests that fail without the change. The ledger row lists them.

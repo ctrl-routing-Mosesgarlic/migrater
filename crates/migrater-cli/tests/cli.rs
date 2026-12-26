@@ -952,3 +952,59 @@ fn offline_validation_needs_no_database_address() {
         }
     }
 }
+
+// M4 through the command: the way out in production, and what it takes.
+#[tokio::test]
+async fn an_interrupted_step_in_production_is_resolved_by_name() {
+    use sqlx::Connection;
+    let (dir, mut conn) = applied().await;
+    let folder = dir.path().join("database/migrations");
+    std::fs::write(
+        folder.join("20261217000200_slow.up.sql"),
+        "-- migrater: transaction = \"disabled\"\nCREATE TABLE s (id INTEGER);\nINSERT INTO s VALUES (1);\n",
+    )
+    .unwrap();
+    std::fs::write(
+        folder.join("20261217000200_slow.down.sql"),
+        "DROP TABLE s;\n",
+    )
+    .unwrap();
+    sqlx::raw_sql("INSERT INTO _migrater_journal (run_id, project, version, direction, step, phase, at) VALUES ('killed', (SELECT project FROM _migrater_history LIMIT 1), 20261217000200, 'up', 2, 'intent', '2026-12-26T00:00:00Z')")
+        .execute(&mut conn).await.unwrap();
+    conn.close().await.unwrap();
+    let config = std::fs::read_to_string(dir.path().join("migrater.toml")).unwrap();
+    std::fs::write(
+        dir.path().join("migrater.toml"),
+        config
+            .replace(
+                "environment = \"development\"",
+                "environment = \"production\"",
+            )
+            .replace("allow_destructive = true", "allow_destructive = false"),
+    )
+    .unwrap();
+    let recover = |args: &[&str], code: i32| {
+        let output = db(dir.path()).arg("recover").args(args).output().unwrap();
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.status.code(), Some(code), "{args:?}: {text}");
+        text
+    };
+    assert!(recover(&[], 5).contains("--migration slow"));
+    assert!(recover(&["--mark-applied", "--confirm"], 6).contains("--migration NAME"));
+    recover(&["--mark-applied", "--migration", "slow"], 6);
+    recover(
+        &["--mark-applied", "--migration", "create_users", "--confirm"],
+        3,
+    );
+    recover(&["--mark-applied", "--migration", "slow", "--confirm"], 0);
+    let status = report(db(dir.path()).arg("migrate:status"), 0);
+    assert_eq!(status["steps"][1]["state"], "applied");
+    db(dir.path())
+        .args(["migrate:fresh", "--confirm"])
+        .assert()
+        .code(6);
+}

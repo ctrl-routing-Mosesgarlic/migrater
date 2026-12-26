@@ -13,7 +13,7 @@ Every command is `cargo db <command>`. Global flags: `--config PATH`, `--connect
 | `migrate:rollback [--steps N] [--dry-run] --confirm` | yes | destructive | Undoes the last N batches (default 1) in recorded order |
 | `migrate:refresh [--seed] [--dry-run] --confirm` | yes | destructive | Every batch down, then everything up as batch 1 |
 | `migrate:fresh [--seed] [--dry-run] --confirm` | yes | destructive | Drops only objects Migrater created, resets history, applies everything. Refuses, before it writes, when an object from raw SQL would stay and could not be created again: name it with `owns`, or write SQL that can run twice |
-| `recover [--resume\|--mark-applied\|--mark-rolled-back] [--confirm]` | yes | destructive for `--mark-*` | Resolves steps an earlier run left unfinished ([recovery](recovery.md)) |
+| `recover [--resume\|--mark-applied\|--mark-rolled-back] [--migration NAME] [--confirm]` | yes | destructive for `--mark-*`, or the migration's name | Resolves steps an earlier run left unfinished ([recovery](recovery.md)) |
 | `baseline --version V --confirm` | yes | destructive | Records an existing database as migrated up to V after checking it ([baseline](baseline.md)) |
 | `schema:inspect` | nothing | read-only | Actual tables, columns, indexes and constraints, or collections and indexes |
 | `debug-migrations` | nothing | read-only | Configuration, discovery, order, capabilities and history, all redacted |

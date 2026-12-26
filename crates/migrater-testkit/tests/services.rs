@@ -1354,6 +1354,77 @@ async fn postgres_a_shared_fresh_behaves_like_separate_transactions() {
     assert_eq!(fixture.user_objects().await, ["child", "parent"]);
 }
 
+// M4: in production a person can finish an interrupted step by naming it.
+// Without the name, with a wrong one or without --confirm it is refused.
+async fn a_named_step_can_be_marked_in_production(fixture: Fixture) {
+    let all = || registry(vec![journaled(&fixture, &TWO)]);
+    let cancel = migrater::CancelToken::default();
+    let stop = cancel.clone();
+    let database = fixture.database().await.with_context(move |mut context| {
+        context.cancel = cancel;
+        context.with_observer(Arc::new(On(move |event: &Event<'_>| {
+            if matches!(event, Event::StatementFinished { statement: 1, .. }) {
+                stop.cancel();
+            }
+        })))
+    });
+    let plan = database.migrator(all()).await.unwrap().validate().unwrap();
+    assert!(plan.plan().unwrap().execute().await.is_err());
+    let production = |confirmed: bool| {
+        let config = fixture
+            .config()
+            .with_environment(Environment::Production, false);
+        async move {
+            Database::connect(config)
+                .await
+                .unwrap()
+                .with_context(|mut context| {
+                    context.policy = context.policy.confirmed(confirmed);
+                    context
+                })
+        }
+    };
+    let mark = RecoverAction::MarkRolledBack;
+    let refused = production(true)
+        .await
+        .recover(&all(), mark)
+        .await
+        .unwrap_err();
+    assert_eq!(refused.kind(), FailureKind::Refused);
+    assert!(refused.to_string().contains("--migration"), "{refused}");
+    let refused = production(false)
+        .await
+        .recover_named(&all(), mark, "first")
+        .await
+        .unwrap_err();
+    assert_eq!(refused.kind(), FailureKind::Refused);
+    let wrong = production(true)
+        .await
+        .recover_named(&all(), mark, "other")
+        .await
+        .unwrap_err();
+    assert_eq!(wrong.kind(), FailureKind::Validation);
+    assert!(
+        wrong.to_string().contains("first"),
+        "it says which one: {wrong}"
+    );
+    fixture.drop_unmanaged("first").await;
+    production(true)
+        .await
+        .recover_named(&all(), mark, "first")
+        .await
+        .unwrap();
+    applied_or_applies(&fixture).await;
+}
+
+/// Nothing blocks any more: the migration runs.
+async fn applied_or_applies(fixture: &Fixture) {
+    migrate(fixture, vec![journaled(fixture, &TWO)])
+        .await
+        .unwrap();
+    applied_once(fixture, &TWO).await;
+}
+
 /// An error and everything that caused it, one line each.
 fn chain(error: &Error) -> String {
     let mut text = error.to_string();
@@ -1721,6 +1792,7 @@ macro_rules! suite {
             case!(a_crash_outside_the_journal_needs_no_recovery);
             case!(a_lost_connection_is_an_ambiguous_outcome);
             case!(an_unreachable_server_is_a_database_error);
+            case!(a_named_step_can_be_marked_in_production);
             case!(a_failed_resume_can_be_resumed);
             case!(a_fresh_killed_anywhere_never_disagrees);
             case!(a_fresh_stopped_anywhere_never_disagrees);

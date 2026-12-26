@@ -150,6 +150,10 @@ pub enum Command {
     Recover {
         #[command(flatten)]
         action: RecoverArgs,
+        /// Resolve only this migration. With --confirm, this also allows a
+        /// mark in production.
+        #[arg(long, value_name = "NAME")]
+        migration: Option<String>,
         #[command(flatten)]
         confirm: Confirm,
     },
@@ -312,11 +316,18 @@ impl Command {
                 flag(preview.dry_run, "--dry-run");
                 flag(confirm.confirm, "--confirm");
             }
-            Self::Recover { action, confirm } => {
+            Self::Recover {
+                action,
+                migration,
+                confirm,
+            } => {
                 flag(action.resume, "--resume");
                 flag(action.mark_applied, "--mark-applied");
                 flag(action.mark_rolled_back, "--mark-rolled-back");
                 flag(confirm.confirm, "--confirm");
+                if let Some(name) = migration {
+                    args.extend(["--migration".to_owned(), name.clone()]);
+                }
             }
             Self::Baseline { version, confirm } => {
                 flag(confirm.confirm, "--confirm");

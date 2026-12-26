@@ -16,6 +16,8 @@ pub struct Invocation {
     pub version: Option<u64>,
     pub recover: Option<RecoverAction>,
     pub name: Option<String>,
+    /// `recover --migration NAME`.
+    pub migration: Option<String>,
     pub connection: Option<String>,
     pub config: Option<String>,
     pub json: bool,
@@ -88,6 +90,7 @@ pub fn parse(command: &str, arguments: &[String]) -> Result<Invocation, String> 
                         .map_err(|_| "--version takes a 14-digit version".to_owned())?,
                 );
             }
+            "--migration" => parsed.migration = Some(value(&mut rest, "--migration")?),
             "--connection" => parsed.connection = Some(value(&mut rest, "--connection")?),
             "--config" => parsed.config = Some(value(&mut rest, "--config")?),
             "--output" => match value(&mut rest, "--output")?.as_str() {

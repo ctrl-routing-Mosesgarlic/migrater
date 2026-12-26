@@ -127,18 +127,26 @@ impl Database {
             action,
         )
         .await?;
-        Ok(resolved
-            .into_iter()
-            .map(|r| {
-                format!(
-                    "{} ({} statement {}): {}",
-                    r.name,
-                    r.direction.as_str(),
-                    r.step,
-                    r.note
-                )
-            })
-            .collect())
+        Ok(described(resolved))
+    }
+
+    /// Resolves the interrupted step of one named migration. A mark needs
+    /// only `--confirm`, also in production (ADR 0025).
+    pub async fn recover_named(
+        &self,
+        registry: &Registry,
+        action: RecoverAction,
+        migration: &str,
+    ) -> Result<Vec<String>> {
+        let resolved = migrater_core::recover_named(
+            registry,
+            self.driver()?.as_ref(),
+            &self.context.next_run(),
+            action,
+            migration,
+        )
+        .await?;
+        Ok(described(resolved))
     }
 
     /// Adopts an existing database up to `version`.
@@ -180,6 +188,21 @@ impl Database {
         )
         .await
     }
+}
+
+fn described(resolved: Vec<migrater_core::Resolved>) -> Vec<String> {
+    resolved
+        .into_iter()
+        .map(|r| {
+            format!(
+                "{} ({} statement {}): {}",
+                r.name,
+                r.direction.as_str(),
+                r.step,
+                r.note
+            )
+        })
+        .collect()
 }
 
 /// The schema as read once, without side effects.
