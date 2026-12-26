@@ -66,6 +66,33 @@ impl Database {
         Ok(Inspector { schema })
     }
 
+    /// For commands about to write: makes history readable again after a
+    /// SQLite run was killed. Its rollback journal stays behind, and undoing
+    /// it is a write, so reads refuse (D1). SQLite does it when a writer
+    /// starts; a run that is still writing is waited for (exit 4).
+    pub async fn prepare_to_write(&self) -> Result<()> {
+        let driver = self.driver()?;
+        match driver.read_snapshot().await {
+            Err(error) if error.is::<migrater_core::ReadRefused>() => {}
+            Err(error) => return Err(Error::Driver(error)),
+            Ok(_) => return Ok(()),
+        }
+        let mut session = driver.session().await.map_err(Error::Driver)?;
+        let begun = match session.begin().await {
+            Ok(mut tx) => {
+                // SQLite ignores a journal it cannot use, and removes it only
+                // when a page is written. Rolled back, this changes nothing.
+                let written = tx.run("PRAGMA user_version = 1").await;
+                let undone = tx.rollback().await;
+                written.and(undone)
+            }
+            Err(error) => Err(error),
+        };
+        let closed = session.close().await;
+        begun.map_err(Error::Driver)?;
+        closed.map_err(Error::Driver)
+    }
+
     /// A migrator over `registry`, planned against history read now.
     pub async fn migrator(&self, registry: Registry) -> Result<Migrator<Unvalidated>> {
         let driver = self.driver()?;
@@ -76,6 +103,19 @@ impl Database {
     /// Every migration with its state; all drift at once. Writes nothing.
     pub async fn status(&self, registry: &Registry) -> Result<Vec<StatusRow>> {
         migrater_core::status(registry, self.driver()?.as_ref()).await
+    }
+
+    /// Whether a `migrate:fresh` stopped part-way and must be finished with
+    /// [`RecoverAction::Resume`].
+    pub async fn interrupted_fresh(&self) -> Result<bool> {
+        let snapshot = self
+            .driver()?
+            .read_snapshot()
+            .await
+            .map_err(Error::Driver)?;
+        Ok(snapshot
+            .blocking()
+            .any(|step| step.direction == migrater_core::Direction::Fresh))
     }
 
     /// Resolves steps an earlier run left unfinished.

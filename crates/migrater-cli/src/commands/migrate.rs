@@ -12,6 +12,9 @@ pub async fn run(
 ) -> Result<Outcome> {
     let database = context.database(false, allow_out_of_order).await?;
     let registry = database.registry()?;
+    if !dry_run {
+        database.prepare_to_write().await?;
+    }
     let planned = database
         .migrator(registry.clone())
         .await?

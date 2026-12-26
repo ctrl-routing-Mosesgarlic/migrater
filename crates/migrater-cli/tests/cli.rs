@@ -861,3 +861,45 @@ fn a_failure_starts_with_what_failed_and_why() {
         "{text}"
     );
 }
+
+// A killed SQLite run leaves its rollback journal. `migrate:status` still
+// refuses to touch it (D1), but the next `migrate` must not be stuck.
+#[test]
+fn migrate_works_after_a_killed_sqlite_run() {
+    let dir = tempfile::tempdir().unwrap();
+    db(dir.path()).arg("init").assert().success();
+    let folder = dir.path().join("database/migrations");
+    let up = folder.join("20261217000100_a.up.sql");
+    std::fs::write(&up, "CREATE TABLE a (id INTEGER);\nINSERT INTO a WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 4000000000) SELECT i FROM n;\n").unwrap();
+    std::fs::write(folder.join("20261217000100_a.down.sql"), "DROP TABLE a;\n").unwrap();
+    let mut child = std::process::Command::new(assert_cmd::cargo::cargo_bin("cargo-db"))
+        .arg("migrate")
+        .current_dir(dir.path())
+        .env_remove("MIGRATER_CONFIG")
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    // Killed once it has written into the database file itself.
+    let file = dir.path().join("var/dev.db");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    while std::fs::metadata(&file).map_or(0, |m| m.len()) < 3_000_000 {
+        assert!(std::time::Instant::now() < deadline, "it never wrote");
+        std::thread::yield_now();
+    }
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(dir.path().join("var/dev.db-journal").exists());
+    std::fs::write(&up, "CREATE TABLE a (id INTEGER);\n").unwrap();
+    db(dir.path()).arg("migrate:status").assert().code(8);
+    db(dir.path())
+        .args(["migrate", "--dry-run"])
+        .assert()
+        .code(8);
+    // The dead run's lease on the lock has to end first.
+    db(dir.path())
+        .args(["migrate", "--lock-wait", "2m"])
+        .assert()
+        .success();
+    let status = report(db(dir.path()).arg("migrate:status"), 0);
+    assert_eq!(status["steps"][0]["state"], "applied");
+}

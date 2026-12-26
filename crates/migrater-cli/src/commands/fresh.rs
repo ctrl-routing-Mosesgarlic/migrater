@@ -1,5 +1,5 @@
 //! `migrate:fresh`: drops only managed objects, resets history, replays (D17).
-use migrater::Result;
+use migrater::{FailureKind, Result};
 
 use super::{Context, lines, print_done, print_plan};
 use crate::output::Outcome;
@@ -12,6 +12,9 @@ pub async fn run(
 ) -> Result<Outcome> {
     let database = context.database(confirm, false).await?;
     let registry = database.registry()?;
+    if !dry_run {
+        database.prepare_to_write().await?;
+    }
     let planned = database
         .migrator(registry.clone())
         .await?
@@ -44,7 +47,15 @@ pub async fn run(
         Some(planned.preview()),
         &drops,
     );
-    let report = planned.execute().await?;
+    let report = planned.execute().await.inspect_err(|error| {
+        if error.kind() == FailureKind::TransactionAborted
+            && !matches!(error, migrater::Error::Partial { .. })
+        {
+            context
+                .printer
+                .warn("migrate:fresh changed nothing: the tables and the history are as they were");
+        }
+    })?;
     let mut outcome = print_done(&context.printer, "Fresh", &report);
     if seed {
         let seeded = super::seed::execute(context, &database, &registry, None, false).await?;

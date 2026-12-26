@@ -166,6 +166,49 @@ impl Driver for Postgres {
         false
     }
 
+    /// PostgreSQL can undo a `DROP TABLE` (ADR 0024).
+    fn reset_atomic(&self) -> bool {
+        true
+    }
+
+    async fn read_leftovers(
+        &self,
+        replay: &[Operation],
+        reset: &[Operation],
+    ) -> Outcome<Vec<String>> {
+        let created = crate::leftovers::created(replay, Backend::Postgres);
+        if created.is_empty() {
+            return Ok(Vec::new());
+        }
+        let dropped = crate::leftovers::dropped(reset);
+        let (mut conn, schema) = self.reader().await?;
+        let mut left = Vec::new();
+        for object in created {
+            let home = object.schema.as_deref().unwrap_or(&schema);
+            if home == schema && dropped.contains(&object.name.to_lowercase()) {
+                continue;
+            }
+            let present: bool = sqlx::query_scalar(match object.kind {
+                "schema" => "SELECT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = $2 AND $1 IS NOT NULL)",
+                "role" => "SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $2 AND $1 IS NOT NULL)",
+                "extension" => "SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = $2 AND $1 IS NOT NULL)",
+                "function" | "procedure" => "SELECT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = $1 AND p.proname = $2)",
+                "type" => "SELECT EXISTS (SELECT 1 FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace WHERE n.nspname = $1 AND t.typname = $2)",
+                _ => "SELECT EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = $1 AND c.relname = $2)",
+            })
+            .bind(home)
+            .bind(&object.name)
+            .fetch_one(&mut conn)
+            .await
+            .classified()?;
+            if present {
+                left.push(object.to_string());
+            }
+        }
+        conn.close().await.classified()?;
+        Ok(left)
+    }
+
     fn preview(&self, operation: &Operation) -> Outcome<Vec<String>> {
         match operation {
             Operation::Custom { label } => Ok(vec![format!("-- native step `{label}`")]),
@@ -318,6 +361,7 @@ impl Session for PostgresSession {
             schema: &self.schema,
             project: &self.project,
             dialect: &self.dialect,
+            locals: Vec::new(),
         })
     }
 
@@ -352,6 +396,50 @@ pub struct PostgresTx<'s> {
     project: &'s str,
     dialect: &'s Dialect_,
     run_id: String,
+    /// Settings a migration changed with `SET LOCAL`, and what they were.
+    locals: Vec<(String, String)>,
+}
+
+impl PostgresTx<'_> {
+    /// Remembers the settings a text is about to change for the rest of the
+    /// transaction.
+    async fn remember(&mut self, sql: &str) -> Outcome<()> {
+        for name in local_settings(sql) {
+            if self.locals.iter().any(|(known, _)| *known == name) {
+                continue;
+            }
+            let value: Option<String> = sqlx::query_scalar("SELECT current_setting($1, true)")
+                .bind(&name)
+                .fetch_one(&mut *self.conn)
+                .await
+                .classified()?;
+            self.locals.push((name, value.unwrap_or_default()));
+        }
+        Ok(())
+    }
+}
+
+/// The settings a SQL text sets with `SET LOCAL` or a local `set_config`.
+fn local_settings(sql: &str) -> Vec<String> {
+    let words: Vec<String> = sql
+        .split(|c: char| c.is_whitespace() || matches!(c, ';' | ',' | '(' | ')' | '\'' | '=' | '"'))
+        .filter(|word| !word.is_empty())
+        .map(str::to_ascii_lowercase)
+        .collect();
+    let mut names = Vec::new();
+    for window in words.windows(3) {
+        let name = match [window[0].as_str(), window[1].as_str(), window[2].as_str()] {
+            ["set", "local", "session"] => "session_authorization",
+            ["set", "local", "time"] => "timezone",
+            ["set", "local", name] => name,
+            ["set_config", name, _] => name,
+            _ => continue,
+        };
+        if !names.iter().any(|known| known == name) {
+            names.push(name.to_owned());
+        }
+    }
+    names
 }
 
 impl HistoryStore for PostgresTx<'_> {
@@ -380,6 +468,9 @@ impl JournalStore for PostgresTx<'_> {
 
 impl Tx for PostgresTx<'_> {
     async fn execute(&mut self, operation: &Operation) -> Outcome<()> {
+        if let Operation::RawSql(raw) = operation {
+            self.remember(&raw.sql).await?;
+        }
         for statement in self.dialect.render(operation)? {
             sqlx::raw_sql(AssertSqlSafe(statement.clone()))
                 .execute(&mut *self.conn)
@@ -390,6 +481,7 @@ impl Tx for PostgresTx<'_> {
     }
 
     async fn run(&mut self, statement: &str) -> Outcome<()> {
+        self.remember(statement).await?;
         sqlx::raw_sql(AssertSqlSafe(statement.to_owned()))
             .execute(&mut *self.conn)
             .await
@@ -399,6 +491,24 @@ impl Tx for PostgresTx<'_> {
 
     async fn insert_rows(&mut self, table: &Identifier, rows: &[SeedRow]) -> Outcome<()> {
         store::insert_rows(self.conn, self.schema, table, rows).await
+    }
+
+    /// What `COMMIT` does for the next migration: deferred constraints are
+    /// checked, and `SET LOCAL` ends.
+    async fn settle(&mut self) -> Outcome<()> {
+        sqlx::raw_sql("SET CONSTRAINTS ALL IMMEDIATE; SET CONSTRAINTS ALL DEFERRED")
+            .execute(&mut *self.conn)
+            .await
+            .classified()?;
+        for (name, value) in std::mem::take(&mut self.locals) {
+            sqlx::query("SELECT set_config($1, $2, true)")
+                .bind(name)
+                .bind(value)
+                .execute(&mut *self.conn)
+                .await
+                .classified()?;
+        }
+        Ok(())
     }
 
     async fn commit(self) -> Outcome<()> {

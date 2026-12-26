@@ -22,6 +22,12 @@ pub trait DynDriver: Send + Sync {
     fn target(&self) -> String;
     fn capability(&self, operation: &Operation) -> Capability;
     fn batch_atomic(&self) -> bool;
+    fn reset_atomic(&self) -> bool;
+    fn read_leftovers<'a>(
+        &'a self,
+        replay: &'a [Operation],
+        reset: &'a [Operation],
+    ) -> Boxed<'a, Vec<String>>;
     fn preview(&self, operation: &Operation) -> Outcome<Vec<String>>;
     fn read_snapshot(&self) -> Boxed<'_, Snapshot>;
     fn read_inventory(&self) -> Boxed<'_, Vec<ManagedObject>>;
@@ -56,6 +62,7 @@ pub trait DynTx: Send {
     fn execute<'a>(&'a mut self, operation: &'a Operation) -> Boxed<'a, ()>;
     fn run<'a>(&'a mut self, statement: &'a str) -> Boxed<'a, ()>;
     fn insert_rows<'a>(&'a mut self, table: &'a Identifier, rows: &'a [SeedRow]) -> Boxed<'a, ()>;
+    fn settle(&mut self) -> Boxed<'_, ()>;
     fn commit<'a>(self: Box<Self>) -> Boxed<'a, ()>
     where
         Self: 'a;
@@ -79,6 +86,16 @@ where
     }
     fn batch_atomic(&self) -> bool {
         Driver::batch_atomic(self)
+    }
+    fn reset_atomic(&self) -> bool {
+        Driver::reset_atomic(self)
+    }
+    fn read_leftovers<'a>(
+        &'a self,
+        replay: &'a [Operation],
+        reset: &'a [Operation],
+    ) -> Boxed<'a, Vec<String>> {
+        Box::pin(Driver::read_leftovers(self, replay, reset))
     }
     fn preview(&self, operation: &Operation) -> Outcome<Vec<String>> {
         Driver::preview(self, operation)
@@ -172,6 +189,9 @@ impl<T: Tx> DynTx for T {
     }
     fn insert_rows<'a>(&'a mut self, table: &'a Identifier, rows: &'a [SeedRow]) -> Boxed<'a, ()> {
         Box::pin(Tx::insert_rows(self, table, rows))
+    }
+    fn settle(&mut self) -> Boxed<'_, ()> {
+        Box::pin(Tx::settle(self))
     }
     fn commit<'a>(self: Box<Self>) -> Boxed<'a, ()>
     where

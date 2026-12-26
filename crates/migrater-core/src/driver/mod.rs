@@ -36,6 +36,24 @@ pub trait Driver: Send + Sync {
     /// each migration gets its own.
     fn batch_atomic(&self) -> bool;
 
+    /// Whether `migrate:fresh` can share one transaction between its reset
+    /// and the migrations that follow (ADR 0024).
+    fn reset_atomic(&self) -> bool {
+        self.batch_atomic()
+    }
+
+    /// Objects that exist now, that `reset` does not drop, and that raw SQL
+    /// in `replay` would fail to create again. Read under the same rule as
+    /// `read_snapshot`.
+    fn read_leftovers(
+        &self,
+        replay: &[Operation],
+        reset: &[Operation],
+    ) -> impl Future<Output = Outcome<Vec<String>>> + Send {
+        let _ = (replay, reset);
+        async { Ok(Vec::new()) }
+    }
+
     /// The statements an operation would run, for dry runs. Reads nothing.
     /// Returns as many entries as [`Session::statements`], which the
     /// journal numbers.
@@ -110,6 +128,12 @@ pub trait Tx: HistoryStore + JournalStore + Send {
         table: &migrater_schema::Identifier,
         rows: &[crate::SeedRow],
     ) -> impl Future<Output = Outcome<()>> + Send;
+
+    /// Between two migrations that share this transaction: does what the end
+    /// of the first one's own transaction would have done.
+    fn settle(&mut self) -> impl Future<Output = Outcome<()>> + Send {
+        async { Ok(()) }
+    }
 
     fn commit(self) -> impl Future<Output = Outcome<()>> + Send;
     fn rollback(self) -> impl Future<Output = Outcome<()>> + Send;

@@ -944,6 +944,218 @@ async fn a_failed_resume_can_be_resumed(fixture: Fixture) {
     applied_once(&fixture, &names).await;
 }
 
+/// Every table or collection of an applied migration is there, and nothing
+/// else is: history and tables agree.
+async fn agrees(fixture: &Fixture, all: &[FileMigration], context: &str) {
+    let rows = fixture
+        .database()
+        .await
+        .status(&registry(all.to_vec()))
+        .await
+        .unwrap();
+    let mut expected: Vec<String> = rows
+        .iter()
+        .filter(|row| row.state == MigrationState::Applied)
+        .map(|row| row.name.clone())
+        .collect();
+    expected.sort();
+    assert_eq!(
+        fixture.user_objects().await,
+        expected,
+        "{context}: {rows:?}"
+    );
+}
+
+async fn fresh(
+    database: &Database,
+    all: &[FileMigration],
+) -> migrater::Result<migrater::ExecutionReport> {
+    let plan = database.migrator(registry(all.to_vec())).await?;
+    plan.validate()?.plan_fresh().await?.execute().await
+}
+
+// M2: wherever a fresh stops, history and tables agree, or every write is
+// blocked until `recover --resume` finishes the reset, and then they agree.
+async fn a_fresh_stopped_anywhere_never_disagrees(fixture: Fixture) {
+    // Stop at the n-th event, until a run gets to its end.
+    for stop_at in 1.. {
+        assert!(stop_at < 60, "the run never finished");
+        let fixture = fixture.another().await;
+        let all = three(&fixture);
+        migrate(&fixture, all.to_vec()).await.unwrap();
+        let cancel = migrater::CancelToken::default();
+        let (stop, seen) = (cancel.clone(), std::sync::atomic::AtomicU32::new(0));
+        let database = fixture.database().await.with_context(move |mut context| {
+            context.cancel = cancel;
+            context.with_observer(Arc::new(On(move |_: &Event<'_>| {
+                if seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1 == stop_at {
+                    stop.cancel();
+                }
+            })))
+        });
+        let finished = fresh(&database, &all).await.is_ok();
+        settles(&fixture, &all, &format!("cancelled at event {stop_at}")).await;
+        if finished {
+            break;
+        }
+    }
+}
+
+// The same with a process that is killed, as `kill -9` would.
+async fn a_fresh_killed_anywhere_never_disagrees(fixture: Fixture) {
+    for kill_at in 1.. {
+        assert!(kill_at < 60, "the run never finished");
+        let fixture = fixture.another().await;
+        let all = three(&fixture);
+        migrate(&fixture, all.to_vec()).await.unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "fresh_child", "--test-threads", "1"])
+            .env("MIGRATER_TEST_KILL_AT", kill_at.to_string())
+            .env(
+                "MIGRATER_TEST_CRASH_TARGET",
+                format!("{}|{}|{}", fixture.backend, fixture.project, fixture.url),
+            )
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        settles(&fixture, &all, &format!("killed at event {kill_at}")).await;
+        if status.code() == Some(99) {
+            break; // It got to the end.
+        }
+    }
+}
+
+/// Runs in the child process only.
+#[tokio::test]
+async fn fresh_child() {
+    let (Ok(kill_at), Ok(spec)) = (
+        std::env::var("MIGRATER_TEST_KILL_AT"),
+        std::env::var("MIGRATER_TEST_CRASH_TARGET"),
+    ) else {
+        return;
+    };
+    let kill_at: u32 = kill_at.parse().unwrap();
+    let mut parts = spec.splitn(3, '|');
+    let fixture = Fixture {
+        backend: parts.next().unwrap().parse().unwrap(),
+        service: String::new(),
+        project: parts.next().unwrap().to_owned(),
+        url: parts.next().unwrap().to_owned(),
+        _dir: None,
+    };
+    let seen = std::sync::atomic::AtomicU32::new(0);
+    let database = fixture.database().await.with_context(move |mut context| {
+        context.policy.lock.lease = Duration::from_secs(1);
+        context.with_observer(Arc::new(On(move |_: &Event<'_>| {
+            if seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1 == kill_at {
+                crash::now();
+            }
+        })))
+    });
+    fresh(&database, &three(&fixture)).await.unwrap();
+    exit_without_crashing();
+}
+
+/// Three migrations. The last runs outside a transaction, so PostgreSQL
+/// cannot do a whole fresh in one either.
+fn three(fixture: &Fixture) -> [FileMigration; 3] {
+    let mut last = create(fixture, 20_260_101_000_003, "c_three");
+    last.meta.transaction = TransactionMode::Disabled;
+    [
+        create(fixture, 20_260_101_000_001, "a_one"),
+        create(fixture, 20_260_101_000_002, "b_two"),
+        last,
+    ]
+}
+
+/// Right after the stop, history and tables agree, or an interrupted step
+/// says where they do not and blocks every write until `recover`.
+async fn settles(fixture: &Fixture, all: &[FileMigration], context: &str) {
+    let database = fixture.database().await;
+    let everything = || registry(all.to_vec());
+    if let Err(error) = database.status(&everything()).await {
+        // SQLite: the killed transaction's journal is still there. Reads
+        // refuse it; a writer lets SQLite undo it.
+        assert_eq!(fixture.backend, Backend::Sqlite, "{context}: {error}");
+        assert_eq!(error.kind(), FailureKind::ReadRefused, "{context}");
+        database.prepare_to_write().await.unwrap();
+    }
+    let reset = database.interrupted_fresh().await.unwrap();
+    let step = database
+        .status(&everything())
+        .await
+        .unwrap()
+        .into_iter()
+        .any(|row| {
+            matches!(
+                row.state,
+                MigrationState::Interrupted | MigrationState::Failed
+            )
+        });
+    if !reset && !step {
+        agrees(fixture, all, context).await;
+    } else {
+        // A lock or lease of the stopped run may take a moment to end.
+        let mut blocked = migrate(fixture, all.to_vec()).await.unwrap_err();
+        let deadline = std::time::Instant::now() + Duration::from_secs(60);
+        while blocked.kind() == FailureKind::Contention && std::time::Instant::now() < deadline {
+            blocked = migrate(fixture, all.to_vec()).await.unwrap_err();
+        }
+        assert_eq!(blocked.kind(), FailureKind::RecoveryRequired, "{context}");
+        if reset {
+            let dropped = fixture.user_objects().await.len() < all.len();
+            let marked = database
+                .recover(&everything(), RecoverAction::MarkRolledBack)
+                .await;
+            assert_eq!(marked.is_err(), dropped, "{context}: {marked:?}");
+            if dropped {
+                database
+                    .recover(&everything(), RecoverAction::Resume)
+                    .await
+                    .unwrap();
+                assert!(fixture.user_objects().await.is_empty(), "{context}");
+            }
+        } else {
+            // Resume looks at the schema, so it cannot be told wrong.
+            database
+                .recover(&everything(), RecoverAction::Resume)
+                .await
+                .unwrap();
+        }
+    }
+    assert!(!database.interrupted_fresh().await.unwrap(), "{context}");
+    agrees(fixture, all, context).await;
+    migrate(fixture, all.to_vec()).await.unwrap();
+    agrees(fixture, all, context).await;
+    assert_eq!(fixture.history().await, 3, "{context}");
+}
+
+// M2: a replay that fails changes nothing where one transaction can hold
+// the whole fresh. PostgreSQL emptied the history and kept the tables.
+async fn a_failed_fresh_changes_nothing_in_one_transaction(fixture: Fixture) {
+    if !matches!(fixture.backend, Backend::Sqlite | Backend::Postgres) {
+        return; // Neither MySQL nor MongoDB can undo a dropped table.
+    }
+    let users = create(&fixture, 20_260_101_000_001, "users");
+    migrate(&fixture, vec![users.clone()]).await.unwrap();
+    fixture
+        .execute("INSERT INTO users (id) VALUES (41), (42)")
+        .await;
+    let all = [users, broken(&fixture, 20_260_101_000_002)];
+    let error = fresh(&fixture.database().await, &all).await.unwrap_err();
+    assert_eq!(error.kind(), FailureKind::TransactionAborted, "{error:?}");
+    // The rows are still there, so the table was never replaced.
+    fixture.execute("DELETE FROM users WHERE id = 41").await;
+    assert!(
+        fixture
+            .try_execute("INSERT INTO users (id) VALUES (42)")
+            .await
+            .is_err()
+    );
+    agrees(&fixture, &all[..1], "after the failure").await;
+}
+
 // Items 17 and 20: a fresh stopped part-way either rolled back or blocks
 // until resolved; running it again then completes it.
 async fn an_interrupted_fresh_is_finished_by_the_next(fixture: Fixture) {
@@ -968,11 +1180,7 @@ async fn an_interrupted_fresh_is_finished_by_the_next(fixture: Fixture) {
             }
         })))
     });
-    let fresh = async |database: &Database| {
-        let plan = database.migrator(registry(migrations.clone())).await?;
-        plan.validate()?.plan_fresh().await?.execute().await
-    };
-    let error = fresh(&database).await.unwrap_err();
+    let error = fresh(&database, &migrations).await.unwrap_err();
     assert!(matches!(error, Error::Cancelled), "{error:?}");
     let database = fixture.database().await;
     if atomic {
@@ -983,14 +1191,14 @@ async fn an_interrupted_fresh_is_finished_by_the_next(fixture: Fixture) {
             ["users"],
             "one drop had committed"
         );
-        let blocked = fresh(&database).await.unwrap_err();
+        let blocked = fresh(&database, &migrations).await.unwrap_err();
         assert_eq!(blocked.kind(), FailureKind::RecoveryRequired, "{blocked}");
         database
-            .recover(&registry(migrations.clone()), RecoverAction::MarkRolledBack)
+            .recover(&registry(migrations.clone()), RecoverAction::Resume)
             .await
             .unwrap();
     }
-    let report = fresh(&database).await.unwrap();
+    let report = fresh(&database, &migrations).await.unwrap();
     assert_eq!(report.applied.len(), 2);
     assert_eq!(fixture.user_objects().await, ["posts", "users"]);
     assert_eq!(fixture.history().await, 2);
@@ -1058,6 +1266,92 @@ async fn column_references_are_enforced(fixture: Fixture) {
     // The action came along too.
     fixture.execute("DELETE FROM users WHERE id = 1").await;
     fixture.execute("DELETE FROM users WHERE id = 2").await;
+}
+
+/// A SQL file as a migration.
+fn sql_file(version: u64, name: &str, up: &str, down: &str) -> FileMigration {
+    migrater::parse_sql_pair(version, name, up, Some(down)).unwrap()
+}
+
+// M2 as reported: raw SQL made something the inventory does not know, where
+// the check for unmanaged tables does not look. Refused before any write.
+async fn a_fresh_that_cannot_run_twice_is_refused(fixture: Fixture) {
+    let (up, down, left) = match fixture.backend {
+        Backend::Postgres => (
+            "CREATE SCHEMA core;\nCREATE TABLE core.a (id int);\nINSERT INTO core.a VALUES (1);",
+            "DROP SCHEMA core CASCADE;",
+            vec!["schema core", "table core.a"],
+        ),
+        Backend::Mysql => (
+            "CREATE PROCEDURE p() SELECT 1;",
+            "DROP PROCEDURE p;",
+            vec!["procedure p"],
+        ),
+        _ => return, // SQLite sees every object; MongoDB has no raw SQL.
+    };
+    let all = [sql_file(20_260_101_000_001, "raw", up, down)];
+    migrate(&fixture, all.to_vec()).await.unwrap();
+    let database = fixture.database().await;
+    let error = fresh(&database, &all).await.unwrap_err();
+    assert!(
+        matches!(&error, Error::Leftovers(names) if *names == left),
+        "{error}"
+    );
+    assert_eq!(error.kind(), FailureKind::Validation);
+    assert_eq!(fixture.history().await, 1, "nothing was written");
+    // SQL that can run twice is not refused.
+    let fixture = fixture.another().await;
+    let twice = match fixture.backend {
+        Backend::Postgres => up.replace(
+            "CREATE SCHEMA",
+            "DROP SCHEMA IF EXISTS core CASCADE; CREATE SCHEMA",
+        ),
+        _ => format!("DROP PROCEDURE IF EXISTS p; {up}"),
+    };
+    let all = [sql_file(20_260_101_000_001, "raw", &twice, down)];
+    migrate(&fixture, all.to_vec()).await.unwrap();
+    fresh(&fixture.database().await, &all).await.unwrap();
+    assert_eq!(fixture.history().await, 1);
+}
+
+// M2: what the check cannot see still cannot separate history and tables,
+// and sharing a transaction changes nothing for the migrations in it.
+#[tokio::test]
+async fn postgres_a_shared_fresh_behaves_like_separate_transactions() {
+    let Some(fixture) = fixture(Backend::Postgres, "postgres").await else {
+        return;
+    };
+    let hidden = "DO $$ BEGIN EXECUTE 'CREATE SCHEMA ' || 'hidden'; END $$;";
+    let all = [
+        create(&fixture, 20_260_101_000_001, "users"),
+        sql_file(20_260_101_000_002, "hidden", hidden, "DROP SCHEMA hidden;"),
+    ];
+    migrate(&fixture, all.to_vec()).await.unwrap();
+    let error = fresh(&fixture.database().await, &all).await.unwrap_err();
+    assert_eq!(error.kind(), FailureKind::TransactionAborted, "{error:?}");
+    assert_eq!(fixture.history().await, 2, "the history came back");
+    assert_eq!(fixture.user_objects().await, ["users"]);
+
+    let fixture = fixture.another().await;
+    let all = [
+        sql_file(
+            20_260_101_000_001,
+            "parent",
+            "-- migrater: owns = [\"table:parent\", \"table:child\"]\nSET LOCAL search_path = pg_catalog;\nCREATE TABLE public.parent (id int PRIMARY KEY);\nCREATE TABLE public.child (id int REFERENCES public.parent (id) DEFERRABLE INITIALLY DEFERRED);\nINSERT INTO public.child VALUES (1);\nINSERT INTO public.parent VALUES (1);",
+            "DROP TABLE child; DROP TABLE parent;",
+        ),
+        // Needs the default search_path back, and no pending trigger events.
+        sql_file(
+            20_260_101_000_002,
+            "wider",
+            "ALTER TABLE child ADD COLUMN note text;\nINSERT INTO child VALUES (2, 'x');\nINSERT INTO parent VALUES (2);",
+            "ALTER TABLE child DROP COLUMN note;",
+        ),
+    ];
+    migrate(&fixture, all.to_vec()).await.unwrap();
+    fresh(&fixture.database().await, &all).await.unwrap();
+    assert_eq!(fixture.history().await, 2);
+    assert_eq!(fixture.user_objects().await, ["child", "parent"]);
 }
 
 /// An error and everything that caused it, one line each.
@@ -1428,6 +1722,10 @@ macro_rules! suite {
             case!(a_lost_connection_is_an_ambiguous_outcome);
             case!(an_unreachable_server_is_a_database_error);
             case!(a_failed_resume_can_be_resumed);
+            case!(a_fresh_killed_anywhere_never_disagrees);
+            case!(a_fresh_stopped_anywhere_never_disagrees);
+            case!(a_fresh_that_cannot_run_twice_is_refused);
+            case!(a_failed_fresh_changes_nothing_in_one_transaction);
             case!(an_interrupted_fresh_is_finished_by_the_next);
             case!(one_handle_runs_many_times);
             case!(column_references_are_enforced);

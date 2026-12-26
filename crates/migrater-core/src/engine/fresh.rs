@@ -3,7 +3,7 @@ use migrater_schema::{Identifier, ObjectKind, Operation};
 
 use super::execute::Work;
 use super::{Migrator, Planned, Validated, forward};
-use crate::driver::SchemaSnapshot;
+use crate::driver::{Capability, SchemaSnapshot};
 use crate::plan;
 use crate::{Error, ManagedObject, Result, Snapshot};
 
@@ -16,12 +16,39 @@ impl Migrator<Validated> {
         let schema = self.driver.read_schema().await.map_err(Error::Driver)?;
         let reset = drops(&inventory, &schema)?;
         let up = plan::pending(&self.state.ordered, &Snapshot::default(), true)?;
+        let replay: Vec<Operation> = up
+            .steps
+            .iter()
+            .flat_map(|step| &step.operations)
+            .filter(|operation| self.driver.capability(operation) != Capability::Skip)
+            .cloned()
+            .collect();
+        let leftovers = self
+            .driver
+            .read_leftovers(&replay, &reset)
+            .await
+            .map_err(Error::Driver)?;
+        if !leftovers.is_empty() {
+            return Err(Error::Leftovers(leftovers));
+        }
         let mut works = vec![Work::Reset {
             operations: reset.clone(),
         }];
         works.extend(forward(&up));
         Ok(self.planned(up, works, Some("migrate:fresh"), reset))
     }
+}
+
+/// Whether a managed table, view or collection is gone: a reset has begun.
+pub(crate) fn begun(inventory: &[ManagedObject], schema: &SchemaSnapshot) -> bool {
+    inventory.iter().any(|managed| {
+        matches!(
+            managed.object.kind,
+            ObjectKind::Table | ObjectKind::View | ObjectKind::Collection
+        ) && schema
+            .find(managed.object.kind, managed.object.name.as_str())
+            .is_none()
+    })
 }
 
 /// The drop operations for a reset, newest objects first. Refuses when the
@@ -45,6 +72,14 @@ pub(crate) fn drops(
     if !unmanaged.is_empty() {
         return Err(Error::Unmanaged(unmanaged));
     }
+    Ok(managed_drops(inventory, schema))
+}
+
+/// The drop operations for the managed objects that are there.
+pub(crate) fn managed_drops(
+    inventory: &[ManagedObject],
+    schema: &SchemaSnapshot,
+) -> Vec<Operation> {
     let mut ordered: Vec<&ManagedObject> = inventory.iter().collect();
     // Stable sort keeps insertion order within one migration; reversing
     // drops the newest first, so dependents go before what they depend on.
@@ -75,7 +110,7 @@ pub(crate) fn drops(
             _ => {}
         }
     }
-    Ok(operations)
+    operations
 }
 
 #[cfg(test)]

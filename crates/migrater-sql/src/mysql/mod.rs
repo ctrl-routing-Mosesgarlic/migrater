@@ -117,6 +117,52 @@ impl Driver for Mysql {
         false
     }
 
+    async fn read_leftovers(
+        &self,
+        replay: &[Operation],
+        reset: &[Operation],
+    ) -> Outcome<Vec<String>> {
+        let created = crate::leftovers::created(replay, Backend::Mysql);
+        if created.is_empty() {
+            return Ok(Vec::new());
+        }
+        let dropped = crate::leftovers::dropped(reset);
+        let mut conn = self.reader().await?;
+        let mut left = Vec::new();
+        for object in created {
+            let query = match object.kind {
+                "schema" => {
+                    "SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name = ? AND ? IS NULL"
+                }
+                "function" | "procedure" => {
+                    "SELECT COUNT(*) FROM information_schema.routines WHERE routine_name = ? AND routine_schema = COALESCE(?, DATABASE())"
+                }
+                "event" => {
+                    "SELECT COUNT(*) FROM information_schema.events WHERE event_name = ? AND event_schema = COALESCE(?, DATABASE())"
+                }
+                "table" | "view" => {
+                    "SELECT COUNT(*) FROM information_schema.tables WHERE table_name = ? AND table_schema = COALESCE(?, DATABASE())"
+                }
+                // An ordinary account cannot see the server's accounts.
+                _ => continue,
+            };
+            if object.schema.is_none() && dropped.contains(&object.name.to_lowercase()) {
+                continue;
+            }
+            let found: i64 = sqlx::query_scalar(query)
+                .bind(&object.name)
+                .bind(object.schema.as_deref())
+                .fetch_one(&mut conn)
+                .await
+                .classified()?;
+            if found > 0 {
+                left.push(object.to_string());
+            }
+        }
+        conn.close().await.classified()?;
+        Ok(left)
+    }
+
     fn preview(&self, operation: &Operation) -> Outcome<Vec<String>> {
         match operation {
             Operation::Custom { label } => Ok(vec![format!("-- native step `{label}`")]),

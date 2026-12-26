@@ -15,6 +15,7 @@ use crate::Database;
 /// ```
 pub async fn embedded(config: ResolvedConfig, registry: Registry) -> Result<ExecutionReport> {
     let database = Database::connect(config).await?;
+    database.prepare_to_write().await?;
     database
         .migrator(registry)
         .await?

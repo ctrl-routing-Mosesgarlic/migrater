@@ -14,6 +14,10 @@ error: an earlier run stopped part-way through add_phone (up statement 2); run `
 - `cargo db recover --mark-applied --confirm` records the migration as finished, after you completed it by hand.
 - `cargo db recover --mark-rolled-back --confirm` records it as never started, after you undid it by hand.
 
+`migrate:fresh` is one transaction on SQLite and PostgreSQL, as far as the migrations allow, so a failure or a kill leaves everything as it was. On MySQL and MongoDB a dropped table cannot come back. If a fresh stops after its first drop, `cargo db recover --resume --confirm` drops the rest and empties the history, and `migrate` builds everything again. It needs the same guards as `migrate:fresh`.
+
+If a SQLite run is killed, reading commands exit with 8 until SQLite has undone it. Run `cargo db migrate` again: a command that writes does that first. For up to a minute it may exit with 4, until the lock of the killed run expires.
+
 If a resume itself fails, fix the cause and run `cargo db recover --resume` again. It carries on from the statement that failed and does not repeat earlier ones.
 
 Each choice writes a `recover` row to the journal naming it. A clean failure of a migration's first statement changed nothing, so it does not block the next run.

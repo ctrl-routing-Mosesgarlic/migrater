@@ -3,6 +3,8 @@
 //! queries only; locking, history and the journal are its own (ADR-0002).
 pub mod bookkeeping;
 mod common;
+#[cfg(any(feature = "postgres", feature = "mysql"))]
+mod leftovers;
 mod render;
 
 #[cfg(feature = "mysql")]

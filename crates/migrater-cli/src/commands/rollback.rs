@@ -12,6 +12,9 @@ pub async fn rollback(
 ) -> Result<Outcome> {
     let database = context.database(confirm, false).await?;
     let registry = database.registry()?;
+    if !dry_run {
+        database.prepare_to_write().await?;
+    }
     let planned = database
         .migrator(registry)
         .await?
@@ -45,6 +48,9 @@ pub async fn refresh(
 ) -> Result<Outcome> {
     let database = context.database(confirm, false).await?;
     let registry = database.registry()?;
+    if !dry_run {
+        database.prepare_to_write().await?;
+    }
     let planned = database
         .migrator(registry.clone())
         .await?

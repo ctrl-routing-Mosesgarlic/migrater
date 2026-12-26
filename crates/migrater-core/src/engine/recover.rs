@@ -109,7 +109,13 @@ async fn resolve_all(
         let migration = compiled
             .iter()
             .find(|m| m.meta.version.get() == step.version);
-        let name = migration.map_or_else(|| step.version.to_string(), |m| m.meta.name.clone());
+        let name = migration.map_or_else(
+            || match step.version {
+                0 => "migrate:fresh".to_owned(),
+                version => version.to_string(),
+            },
+            |m| m.meta.name.clone(),
+        );
         let close = |note: &str| -> Vec<JournalEntry> {
             group.iter().map(|s| closing(s, action, note)).collect()
         };
@@ -123,19 +129,13 @@ async fn resolve_all(
             (RecoverAction::Resume, Some(migration)) => {
                 resume(session, driver, context, &snapshot, migration, step, close).await?
             }
-            (RecoverAction::Resume, None) => {
-                return Err(Error::Recover(
-                    "an interrupted migrate:fresh cannot be resumed; inspect the database and use --mark-rolled-back, then run migrate:fresh again".into(),
-                ));
-            }
-            (RecoverAction::MarkApplied | RecoverAction::MarkRolledBack, migration) => {
+            (action, None) => fresh(session, driver, context, action, close).await?,
+            (RecoverAction::MarkApplied | RecoverAction::MarkRolledBack, Some(m)) => {
                 let finished = action == RecoverAction::MarkApplied;
-                let (change, note) = match migration {
-                    Some(m) if finished => {
-                        (finish(&snapshot, m, step.direction), "recorded as finished")
-                    }
-                    Some(_) => (None, "recorded as not started"),
-                    None => (None, "recorded as resolved"),
+                let (change, note) = if finished {
+                    (finish(&snapshot, m, step.direction), "recorded as finished")
+                } else {
+                    (None, "recorded as not started")
                 };
                 if let Some(change) = change {
                     session.record(&change).await.map_err(Error::Driver)?;
@@ -154,6 +154,60 @@ async fn resolve_all(
         });
     }
     Ok(resolved)
+}
+
+/// An interrupted `migrate:fresh` (version 0). Its drops cannot be undone, so
+/// once one has happened the only way that leaves history and tables in
+/// agreement is to finish the reset (ADR 0024).
+async fn fresh(
+    session: &mut dyn DynSession,
+    driver: &dyn DynDriver,
+    context: &RunContext,
+    action: RecoverAction,
+    close: impl Fn(&str) -> Vec<JournalEntry>,
+) -> Result<String> {
+    let inventory = session.inventory().await.map_err(Error::Driver)?;
+    let schema = session.inspect().await.map_err(Error::Driver)?;
+    let drops = super::fresh::managed_drops(&inventory, &schema);
+    match action {
+        RecoverAction::MarkRolledBack if super::fresh::begun(&inventory, &schema) => {
+            return Err(Error::Recover(
+                "migrate:fresh had already dropped something, so it cannot count as not started; use --resume, which drops the rest and empties the history".into(),
+            ));
+        }
+        RecoverAction::MarkRolledBack => {
+            let note = "nothing had been dropped";
+            for entry in close(note) {
+                session.journal(&entry).await.map_err(Error::Driver)?;
+            }
+            return Ok(note.to_owned());
+        }
+        RecoverAction::MarkApplied if !drops.is_empty() => {
+            return Err(Error::Recover(
+                "migrate:fresh has not dropped everything; use --resume, which drops the rest and empties the history".into(),
+            ));
+        }
+        // Finishing the reset drops tables, so it needs the same guards.
+        RecoverAction::Resume => context
+            .policy
+            .check_destructive("recover --resume of migrate:fresh")?,
+        RecoverAction::MarkApplied => {}
+    }
+    let note = "the reset is finished and the history is empty; run migrate";
+    let job = Job {
+        name: "migrate:fresh",
+        version: 0,
+        direction: Direction::Fresh,
+        operations: &drops,
+        custom: None,
+        from: 0,
+        takes_over: &close(note),
+    };
+    journaled::run(session, driver, context, &job, || {
+        Some(HistoryChange::Reset)
+    })
+    .await?;
+    Ok(note.to_owned())
 }
 
 /// The `recover` row that closes an open step.

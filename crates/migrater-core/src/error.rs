@@ -146,6 +146,11 @@ pub enum Error {
     Baseline(String),
     #[error("migrate:fresh refused: these objects are not managed by migrater: {}", .0.join(", "))]
     Unmanaged(Vec<String>),
+    #[error(
+        "migrate:fresh refused: these objects would stay, and creating them again would fail: {}. Nothing was changed. Use an empty database, name them with `owns`, or write the SQL so that it can run twice",
+        .0.join(", ")
+    )]
+    Leftovers(Vec<String>),
     #[error("{0}")]
     Seed(String),
     #[error("seeder `{seeder}` failed and was rolled back; seeders before it are kept")]

@@ -211,12 +211,15 @@ impl Executor<'_> {
         if session.snapshot().await.map_err(Error::Driver)? != *planned_from {
             return Err(Error::StalePlan);
         }
+        // A fresh is one transaction where the backend allows it, so that a
+        // replay that fails brings back the tables and the history.
+        let fresh = matches!(works.first(), Some(Work::Reset { .. }));
         let mut report = ExecutionReport::default();
         let mut index = 0;
         while index < works.len() {
             let end = if modes[index] == Mode::Transactional {
                 let mut end = index + 1;
-                if self.driver.batch_atomic() {
+                if self.driver.batch_atomic() || (fresh && self.driver.reset_atomic()) {
                     while end < works.len() && modes[end] == Mode::Transactional {
                         end += 1;
                     }
@@ -273,8 +276,19 @@ impl Executor<'_> {
         let mut tx = session.begin().await.map_err(Error::Driver)?;
         let mut reports = Vec::with_capacity(group.len());
         let mut outcome = Ok(());
-        for work in group {
-            match self.in_transaction(tx.as_mut(), work).await {
+        for (index, work) in group.iter().enumerate() {
+            let mut done = self.in_transaction(tx.as_mut(), work).await;
+            if done.is_ok()
+                && index + 1 < group.len()
+                && let Err(source) = tx.settle().await
+            {
+                done = Err(Error::Operation {
+                    migration: work.name().to_owned(),
+                    operation: work.operations().len(),
+                    source,
+                });
+            }
+            match done {
                 Ok(report) => reports.push(report),
                 Err(error) => {
                     outcome = Err(error);

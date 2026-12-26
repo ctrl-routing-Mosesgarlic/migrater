@@ -30,7 +30,9 @@ pub async fn run(context: &Context<'_>, args: &RecoverArgs, confirm: bool) -> Re
                 )
             })
             .collect();
-        if open.is_empty() {
+        // A fresh belongs to no migration, so the status does not show it.
+        let reset = database.interrupted_fresh().await?;
+        if open.is_empty() && !reset {
             printer.say("Nothing to recover.");
             return Ok(Outcome::default());
         }
@@ -41,6 +43,19 @@ pub async fn run(context: &Context<'_>, args: &RecoverArgs, confirm: bool) -> Re
                 row.name,
                 row.state.as_str()
             ));
+        }
+        if reset {
+            printer.say("migrate:fresh is interrupted: its tables are partly dropped");
+            printer.say("Finish it: cargo db recover --resume --confirm");
+            return Ok(Outcome {
+                code: exit::RECOVERY_REQUIRED,
+                steps: vec![Line {
+                    name: "migrate:fresh".to_owned(),
+                    state: MigrationState::Interrupted.as_str(),
+                    duration_ms: None,
+                }],
+                ..Outcome::default()
+            });
         }
         printer.say("Inspect the database with `cargo db schema:inspect`, then run one of:");
         printer.say("  cargo db recover --resume                    run the remaining statements");

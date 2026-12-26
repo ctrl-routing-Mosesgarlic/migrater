@@ -278,6 +278,9 @@ async fn run(invocation: &Invocation, native: Registry) -> Result<Done> {
             ))
         }
         "migrate" | "migrate:rollback" | "migrate:refresh" | "migrate:fresh" => {
+            if !invocation.dry_run {
+                database.prepare_to_write().await?;
+            }
             let validated = database.migrator(registry.clone()).await?.validate()?;
             let planned = match invocation.command.as_str() {
                 "migrate" => validated.plan()?,
@@ -328,6 +331,13 @@ async fn run(invocation: &Invocation, native: Registry) -> Result<Done> {
                     })
                     .collect();
                 let mut result = done(open);
+                if database.interrupted_fresh().await? {
+                    result.steps.push(Line {
+                        name: "migrate:fresh".to_owned(),
+                        state: MigrationState::Interrupted.as_str(),
+                        duration_ms: None,
+                    });
+                }
                 if !result.steps.is_empty() {
                     result.code = exit::RECOVERY_REQUIRED;
                     result.notes.push(
