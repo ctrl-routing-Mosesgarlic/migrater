@@ -148,7 +148,7 @@ pub enum Error {
     Unmanaged(Vec<String>),
     #[error(
         "migrate:fresh refused: these objects would stay, and creating them again would fail: {}. Nothing was changed. Use an empty database, name them with `owns`, or write the SQL so that it can run twice",
-        .0.join(", ")
+        first(.0, 10)
     )]
     Leftovers(Vec<String>),
     #[error("{0}")]
@@ -161,6 +161,15 @@ pub enum Error {
     },
     #[error("database error")]
     Driver(#[source] DriverError),
+}
+
+/// The first names of a list that may be long.
+fn first(names: &[String], count: usize) -> String {
+    let shown = names[..names.len().min(count)].join(", ");
+    match names.len().saturating_sub(count) {
+        0 => shown,
+        more => format!("{shown} and {more} more"),
+    }
 }
 
 fn humanize(duration: Duration) -> String {
@@ -389,3 +398,21 @@ impl std::fmt::Display for StatementError {
 }
 
 impl std::error::Error for StatementError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_list_is_cut_short() {
+        let names: Vec<String> = (1..=12).map(|n| format!("table t{n}")).collect();
+        let text = Error::Leftovers(names.clone()).to_string();
+        assert!(text.contains("table t10 and 2 more"), "{text}");
+        assert!(!text.contains("t11"), "{text}");
+        assert!(
+            !Error::Leftovers(names[..10].to_vec())
+                .to_string()
+                .contains("more")
+        );
+    }
+}
