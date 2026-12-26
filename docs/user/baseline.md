@@ -8,6 +8,8 @@
 
 Functions, policies, grants, roles, rows and objects in other schemas cannot be checked. If you know that the database matches such migrations, add `--accept-unverified`. Migrater then checks what it can, names the migrations it takes on your word, and records them. If your word is wrong, later migrations may fail, because Migrater believes those effects are there.
 
+**In production**, name the database you mean: `cargo db baseline --version <last> --database shop --confirm`. The name must be the one the connection leads to (for SQLite, the file name), so a wrong address is refused. This works without `allow_destructive`, because a baseline drops nothing.
+
 Data is never touched. After a baseline, later migrations apply normally, and the adopted objects become managed, so `migrate:fresh` may drop them.
 
 Typical adoption of a database built by another tool: write migrations that describe the current schema, run `cargo db migrate:validate --offline`, then `cargo db baseline --version <last> --confirm`.

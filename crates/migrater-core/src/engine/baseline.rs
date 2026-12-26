@@ -41,7 +41,21 @@ pub async fn adopt(
     up_to: Version,
     accept_unverified: bool,
 ) -> Result<Adopted> {
-    context.policy.check_destructive("baseline")?;
+    adopt_database(registry, driver, context, up_to, accept_unverified, None).await
+}
+
+/// Like [`adopt`]. A baseline drops nothing, so naming the database it is
+/// meant for, with `--confirm`, replaces the guards of a destructive command,
+/// also in production (ADR 0026).
+pub async fn adopt_database(
+    registry: &Registry,
+    driver: &dyn DynDriver,
+    context: &RunContext,
+    up_to: Version,
+    accept_unverified: bool,
+    database: Option<&str>,
+) -> Result<Adopted> {
+    guard(driver, context, database)?;
     let compiled = plan::select(registry.compile()?, Some(driver.backend()));
     let ordered = plan::order(compiled)?;
     let chosen: Vec<&Compiled> = ordered.iter().filter(|m| m.meta.version <= up_to).collect();
@@ -54,6 +68,30 @@ pub async fn adopt(
     let adopted = outcome?;
     closed?;
     Ok(adopted)
+}
+
+fn guard(driver: &dyn DynDriver, context: &RunContext, database: Option<&str>) -> Result<()> {
+    let target = driver.target();
+    // `postgres://user@host:5432/app`, or the path of a SQLite file.
+    let actual = target.rsplit(['/', '\\']).next().unwrap_or_default();
+    match database {
+        None if !context.policy.confirmed => context.policy.check_destructive("baseline"),
+        None => context
+            .policy
+            .check_destructive("baseline")
+            .map_err(|error| {
+                Error::Refused(format!(
+                    "{error}. Or, for a database that is in use, name it: baseline --database {actual} --confirm"
+                ))
+            }),
+        Some(named) if named != actual => Err(Error::Refused(format!(
+            "baseline refused: the connection leads to the database `{actual}`, not to `{named}`"
+        ))),
+        Some(_) if !context.policy.confirmed => Err(Error::Refused(
+            "baseline refused: pass --confirm to run it".into(),
+        )),
+        Some(_) => Ok(()),
+    }
 }
 
 async fn locked(

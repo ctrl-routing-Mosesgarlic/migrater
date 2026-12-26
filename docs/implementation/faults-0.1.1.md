@@ -5,7 +5,7 @@ To be fixed in 0.1.2. Part of the [ledger](ledger.md). Reported by otc-comms on 
 | # | State | Plan |
 |---|---|---|
 | M12, "nothing was kept" | fixed | A failed concurrent build drops its own invalid index, and names one it cannot drop. A file that ended its own transaction is found out after the failure. A procedure, `DO`, native code or a MongoDB update that fails is said to be uncertain. Tests: `services::*::a_file_that_ends_its_transaction_is_told_so`, `an_uncertain_failure_claims_nothing`, `postgres_a_failed_concurrent_build_leaves_no_index` |
-| M13, `baseline` in production | open | `--database NAME --confirm`, where the name must be that of the connection's database |
+| M13, `baseline` in production | fixed | `--database NAME --confirm`, where the name must be that of the connection's database (ADR 0026). Test: `services::*::a_named_database_can_be_adopted_in_production` |
 | M14, an empty database adopted | open | Objects that raw SQL creates are looked up, and missing ones refuse |
 | M15, no reason in JSON | open | An `error` object in the report |
 | M16, `COMMIT` in a file | open | A warning from `migrate:validate`, on every SQL database |

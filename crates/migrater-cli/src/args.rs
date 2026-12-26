@@ -167,6 +167,10 @@ pub enum Command {
         /// as raw SQL without `owns`: you say that the database matches.
         #[arg(long)]
         accept_unverified: bool,
+        /// The name of the database you mean. With --confirm, this also
+        /// allows a baseline in production.
+        #[arg(long, value_name = "NAME")]
+        database: Option<String>,
         #[command(flatten)]
         confirm: Confirm,
     },
@@ -336,11 +340,15 @@ impl Command {
             Self::Baseline {
                 version,
                 accept_unverified,
+                database,
                 confirm,
             } => {
                 flag(*accept_unverified, "--accept-unverified");
                 flag(confirm.confirm, "--confirm");
                 args.extend(["--version".to_owned(), version.to_string()]);
+                if let Some(name) = database {
+                    args.extend(["--database".to_owned(), name.clone()]);
+                }
             }
             Self::Seed {
                 name,

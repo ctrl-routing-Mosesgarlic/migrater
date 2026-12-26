@@ -226,6 +226,26 @@ impl Database {
         .await
     }
 
+    /// Like [`Database::adopt`], for the database that `database` names. The
+    /// name and `--confirm` are its guard, also in production (ADR 0026).
+    pub async fn adopt_database(
+        &self,
+        registry: &Registry,
+        version: Version,
+        accept_unverified: bool,
+        database: Option<&str>,
+    ) -> Result<migrater_core::Adopted> {
+        migrater_core::adopt_database(
+            registry,
+            self.driver()?.as_ref(),
+            &self.context.next_run(),
+            version,
+            accept_unverified,
+            database,
+        )
+        .await
+    }
+
     /// Runs seeders. Refuses while migrations are pending.
     pub async fn seed(
         &self,

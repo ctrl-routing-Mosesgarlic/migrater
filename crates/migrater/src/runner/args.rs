@@ -18,6 +18,8 @@ pub struct Invocation {
     pub name: Option<String>,
     /// `baseline --accept-unverified`.
     pub accept_unverified: bool,
+    /// `baseline --database NAME`.
+    pub database: Option<String>,
     /// `recover --migration NAME`.
     pub migration: Option<String>,
     pub connection: Option<String>,
@@ -94,6 +96,7 @@ pub fn parse(command: &str, arguments: &[String]) -> Result<Invocation, String> 
                 );
             }
             "--migration" => parsed.migration = Some(value(&mut rest, "--migration")?),
+            "--database" => parsed.database = Some(value(&mut rest, "--database")?),
             "--connection" => parsed.connection = Some(value(&mut rest, "--connection")?),
             "--config" => parsed.config = Some(value(&mut rest, "--config")?),
             "--output" => match value(&mut rest, "--output")?.as_str() {

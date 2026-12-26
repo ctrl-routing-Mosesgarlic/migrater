@@ -1797,6 +1797,51 @@ async fn postgres_a_failed_concurrent_build_leaves_no_index() {
     assert!(!text.contains("Nothing of"), "{text}");
 }
 
+// M13: a live database is adopted by naming it. Without the name, with the
+// name of another database or without --confirm it is refused.
+async fn a_named_database_can_be_adopted_in_production(fixture: Fixture) {
+    let all = registry(vec![create(&fixture, 20_260_101_000_001, "users")]);
+    let version = Version::new(20_260_101_000_001).unwrap();
+    fixture.unmanaged("users").await;
+    let name = fixture
+        .url
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap()
+        .split('?')
+        .next()
+        .unwrap()
+        .to_owned();
+    let adopt = async |confirmed: bool, named: Option<&str>| {
+        Database::connect(
+            fixture
+                .config()
+                .with_environment(Environment::Production, false),
+        )
+        .await
+        .unwrap()
+        .with_context(|mut context| {
+            context.policy = context.policy.confirmed(confirmed);
+            context
+        })
+        .adopt_database(&all, version, false, named)
+        .await
+    };
+    for (confirmed, named) in [
+        (true, None),
+        (false, Some(name.as_str())),
+        (true, Some("other")),
+    ] {
+        let refused = adopt(confirmed, named).await.unwrap_err();
+        assert_eq!(refused.kind(), FailureKind::Refused, "{refused}");
+    }
+    let hint = adopt(true, None).await.unwrap_err().to_string();
+    assert!(hint.contains("--database"), "{hint}");
+    assert_eq!(fixture.history().await, 0, "nothing was written");
+    assert_eq!(adopt(true, Some(&name)).await.unwrap().names, ["users"]);
+    assert_eq!(fixture.history().await, 1);
+}
+
 /// An error and everything that caused it, one line each.
 fn chain(error: &Error) -> String {
     let mut text = error.to_string();
@@ -2172,6 +2217,7 @@ macro_rules! suite {
             case!(a_database_of_0_1_0_keeps_working);
             case!(a_file_that_ends_its_transaction_is_told_so);
             case!(an_uncertain_failure_claims_nothing);
+            case!(a_named_database_can_be_adopted_in_production);
             case!(a_failed_resume_can_be_resumed);
             case!(a_fresh_killed_anywhere_never_disagrees);
             case!(a_fresh_stopped_anywhere_never_disagrees);

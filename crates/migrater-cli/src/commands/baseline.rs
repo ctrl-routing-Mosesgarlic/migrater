@@ -8,6 +8,7 @@ pub async fn run(
     context: &Context<'_>,
     version: u64,
     accept_unverified: bool,
+    named: Option<&str>,
     confirm: bool,
 ) -> Result<Outcome> {
     let version = Version::new(version)?;
@@ -21,7 +22,7 @@ pub async fn run(
         &[format!("history up to {version}")],
     );
     let adopted = database
-        .adopt(&registry, version, accept_unverified)
+        .adopt_database(&registry, version, accept_unverified, named)
         .await?;
     if !adopted.unverified.is_empty() {
         context.printer.warn(&format!(
