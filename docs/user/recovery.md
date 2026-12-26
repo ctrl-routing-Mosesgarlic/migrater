@@ -24,4 +24,6 @@ If a resume itself fails, fix the cause and run `cargo db recover --resume` agai
 
 Each choice writes a `recover` row to the journal naming it. A clean failure of a migration's first statement changed nothing, so it does not block the next run.
 
-PostgreSQL leaves an invalid index behind when a concurrent build fails. Migrater checks `pg_index.indisvalid` after every concurrent build and stops with the index name; drop it with `DROP INDEX CONCURRENTLY`, then `recover`.
+PostgreSQL leaves an invalid index behind when a concurrent build fails. Migrater drops the one its own statement left, so the next run can build it again. If it finds an older one with that name, or cannot drop it, it names the index and the command that removes it.
+
+A file that holds `COMMIT` or `ROLLBACK` ends the transaction Migrater runs it in. If it fails after that, part of it is kept; the message says so, and `recover` is needed.

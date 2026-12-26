@@ -514,6 +514,20 @@ impl Tx for SqliteTx<'_> {
                     tokio::time::sleep(Duration::from_millis(50)).await;
                 }
                 Err(error) => {
+                    // If a new transaction can start, there was none left to
+                    // commit: the migration ended it, and every row written
+                    // since then is already kept.
+                    if sqlx::raw_sql("BEGIN")
+                        .execute(&mut *self.conn)
+                        .await
+                        .is_ok()
+                    {
+                        sqlx::raw_sql("COMMIT")
+                            .execute(&mut *self.conn)
+                            .await
+                            .classified()?;
+                        return Ok(());
+                    }
                     let _ = sqlx::raw_sql("ROLLBACK").execute(&mut *self.conn).await;
                     return Err(crate::common::classify(error));
                 }

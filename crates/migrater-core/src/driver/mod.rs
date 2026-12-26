@@ -66,6 +66,13 @@ pub trait Driver: Send + Sync {
         Vec::new()
     }
 
+    /// Whether a statement of this operation that fails outside a
+    /// transaction has changed nothing for certain.
+    fn fails_cleanly(&self, operation: &Operation, statement: &str) -> bool {
+        let _ = (operation, statement);
+        true
+    }
+
     /// Must not create the database, the history table, a lock or a file (D1).
     fn read_snapshot(&self) -> impl Future<Output = Outcome<Snapshot>> + Send;
 

@@ -166,6 +166,11 @@ impl Driver for Postgres {
         crate::outside::outside_only(operation, Backend::Postgres)
     }
 
+    /// A procedure or a `DO` block may commit and then fail.
+    fn fails_cleanly(&self, _operation: &Operation, statement: &str) -> bool {
+        !crate::words::starts_with(statement, &["CALL", "DO"])
+    }
+
     fn batch_atomic(&self) -> bool {
         false
     }

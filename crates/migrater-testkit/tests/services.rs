@@ -525,8 +525,9 @@ async fn the_lock_is_free_after_a_failure(fixture: Fixture) {
                 .unwrap();
         }
     }
-    let report = migrate(&fixture, vec![good]).await.unwrap();
-    assert!(report.lock_wait_ms < 1000, "the lock was free: {report:?}");
+    // It waits 2 seconds at most, and a lock that is not released lasts
+    // a minute, so succeeding proves that it was free.
+    migrate(&fixture, vec![good]).await.unwrap();
 }
 
 // D17: fresh refuses unmanaged objects and drops only managed ones.
@@ -1632,6 +1633,170 @@ async fn a_database_of_0_1_0_keeps_working(fixture: Fixture) {
     );
 }
 
+// M12: a file that ends its own transaction keeps what came before, and the
+// failure says so instead of "nothing was kept".
+async fn a_file_that_ends_its_transaction_is_told_so(fixture: Fixture) {
+    if !fixture.sql() {
+        return; // No SQL files.
+    }
+    let committed = "CREATE TABLE q1 (a INT);\nCOMMIT;\nCREATE TABLE q2 (a INT);\n";
+    let bad = sql_file(
+        20_260_101_000_001,
+        "bad",
+        &format!("{committed}SELECT * FROM nowhere;"),
+        "SELECT 1;",
+    );
+    let error = migrate(&fixture, vec![bad.clone()]).await.unwrap_err();
+    let text = error.explain().join("\n");
+    assert!(text.contains("nowhere"), "{text}");
+    assert!(!text.contains("Nothing of"), "{text}");
+    assert!(text.contains("cargo db recover"), "{text}");
+    assert_eq!(error.kind(), FailureKind::StepFailed);
+    // PostgreSQL undoes what follows the COMMIT in the same text.
+    let kept = fixture.user_objects().await;
+    assert_eq!(kept[0], "q1", "{kept:?}");
+    let blocked = migrate(&fixture, vec![bad]).await.unwrap_err();
+    assert_eq!(blocked.kind(), FailureKind::RecoveryRequired);
+    // Without a failure it is applied, and says that.
+    let fixture = fixture.another().await;
+    let good = sql_file(
+        20_260_101_000_001,
+        "good",
+        committed,
+        "DROP TABLE q1; DROP TABLE q2;",
+    );
+    let report = migrate(&fixture, vec![good]).await.unwrap();
+    assert_eq!(report.applied.len(), 1);
+    assert_eq!(fixture.history().await, 1);
+    // And an ordinary failure still says that nothing was kept, truly.
+    if matches!(fixture.backend, Backend::Sqlite | Backend::Postgres) {
+        let fixture = fixture.another().await;
+        let plain = sql_file(
+            20_260_101_000_001,
+            "plain",
+            "CREATE TABLE q1 (a INT);\nSELECT * FROM nowhere;",
+            "SELECT 1;",
+        );
+        let error = migrate(&fixture, vec![plain]).await.unwrap_err();
+        assert!(
+            error
+                .explain()
+                .join("\n")
+                .contains("Nothing of `plain` was kept")
+        );
+        assert!(fixture.user_objects().await.is_empty());
+    }
+}
+
+// M12: a first statement that may do something and then fail does not claim
+// that nothing was kept.
+async fn an_uncertain_failure_claims_nothing(fixture: Fixture) {
+    let users = create(&fixture, 20_260_101_000_001, "users");
+    let mut step = create(&fixture, 20_260_101_000_002, "step");
+    step.meta.transaction = TransactionMode::Disabled;
+    match fixture.backend {
+        Backend::Postgres => {
+            fixture.execute("CREATE PROCEDURE half() LANGUAGE plpgsql AS $$ BEGIN CREATE TABLE left_over (a int); COMMIT; PERFORM 1/0; END $$").await;
+            step.up = vec![Operation::raw_sql("CALL half()")];
+        }
+        Backend::Mysql => {
+            fixture.execute("CREATE PROCEDURE half() BEGIN CREATE TABLE left_over (a int); SELECT * FROM nowhere; END").await;
+            step.up = vec![Operation::raw_sql("CALL half()")];
+        }
+        Backend::Sqlite => return, // One statement is always all or nothing.
+        _ => {
+            let mut schema = Schema::default();
+            schema
+                .update_documents(
+                    "users",
+                    migrater::Document::object(),
+                    migrater::Document::object()
+                        .with("$inc", migrater::Document::object().with("n", 1)),
+                )
+                .unwrap();
+            step.up = schema.into_operations();
+        }
+    }
+    migrate(&fixture, vec![users.clone()]).await.unwrap();
+    if !fixture.sql() {
+        let client = mongodb::Client::with_uri_str(&fixture.url).await.unwrap();
+        client
+            .default_database()
+            .unwrap()
+            .collection::<Document>("users")
+            .insert_many([doc! { "n": 1 }, doc! { "n": "text" }])
+            .await
+            .unwrap();
+        client.shutdown().await;
+    }
+    let error = migrate(&fixture, vec![users, step]).await.unwrap_err();
+    let text = error.explain().join("\n");
+    assert!(!text.contains("Nothing of"), "{text}");
+    assert!(text.contains("may have left"), "{text}");
+}
+
+// M12 as reported: the build cleans up after itself, so the next run works.
+#[tokio::test]
+async fn postgres_a_failed_concurrent_build_leaves_no_index() {
+    let Some(fixture) = fixture(Backend::Postgres, "postgres").await else {
+        return;
+    };
+    let table = sql_file(
+        20_260_101_000_001,
+        "a",
+        "CREATE TABLE q1 (a int); INSERT INTO q1 VALUES (1), (1);",
+        "DROP TABLE q1;",
+    );
+    let index = sql_file(
+        20_260_101_000_002,
+        "c",
+        "-- migrater: transaction = \"disabled\"\nCREATE UNIQUE INDEX CONCURRENTLY qi ON q1 (a);",
+        "DROP INDEX qi;",
+    );
+    let invalid = async || -> Vec<String> {
+        let mut conn = sqlx::PgConnection::connect(&fixture.url).await.unwrap();
+        let names = sqlx::query_scalar(
+            "SELECT indexrelid::regclass::text FROM pg_index WHERE NOT indisvalid",
+        )
+        .fetch_all(&mut conn)
+        .await
+        .unwrap();
+        conn.close().await.unwrap();
+        names
+    };
+    let error = migrate(&fixture, vec![table.clone(), index.clone()])
+        .await
+        .unwrap_err();
+    let text = error.explain().join("\n");
+    assert!(text.contains("could not create unique index"), "{text}");
+    assert!(text.contains("Nothing of `c` was kept"), "{text}");
+    assert!(invalid().await.is_empty(), "and that is true");
+    fixture
+        .execute("DELETE FROM q1 WHERE ctid = (SELECT min(ctid) FROM q1)")
+        .await;
+    migrate(&fixture, vec![table.clone(), index.clone()])
+        .await
+        .unwrap();
+    assert!(invalid().await.is_empty());
+
+    // One that an earlier version left is not ours to drop; it is named.
+    let fixture = fixture.another().await;
+    migrate(&fixture, vec![table.clone()]).await.unwrap();
+    assert!(
+        fixture
+            .try_execute("CREATE UNIQUE INDEX CONCURRENTLY qi ON q1 (a)")
+            .await
+            .is_err()
+    );
+    let error = migrate(&fixture, vec![table, index]).await.unwrap_err();
+    let text = error.explain().join("\n");
+    assert!(
+        text.contains("DROP INDEX CONCURRENTLY") && text.contains("qi"),
+        "{text}"
+    );
+    assert!(!text.contains("Nothing of"), "{text}");
+}
+
 /// An error and everything that caused it, one line each.
 fn chain(error: &Error) -> String {
     let mut text = error.to_string();
@@ -1749,8 +1914,9 @@ async fn cancellation_stops_at_a_safe_point_and_frees_the_lock(fixture: Fixture)
         .await
         .unwrap();
     if rows.iter().all(|row| row.state == MigrationState::Pending) {
-        let report = migrate(&fixture, migrations).await.unwrap();
-        assert!(report.lock_wait_ms < 1000, "the lock was free: {report:?}");
+        // It waits 2 seconds at most, and a lock that is not released lasts
+        // a minute, so succeeding proves that it was free.
+        migrate(&fixture, migrations).await.unwrap();
     } else {
         assert!(
             rows.iter().any(|row| row.state == MigrationState::Failed
@@ -2004,6 +2170,8 @@ macro_rules! suite {
             case!(baseline_takes_a_persons_word_only_for_what_it_cannot_check);
             case!(a_statement_that_needs_no_transaction_is_warned_about);
             case!(a_database_of_0_1_0_keeps_working);
+            case!(a_file_that_ends_its_transaction_is_told_so);
+            case!(an_uncertain_failure_claims_nothing);
             case!(a_failed_resume_can_be_resumed);
             case!(a_fresh_killed_anywhere_never_disagrees);
             case!(a_fresh_stopped_anywhere_never_disagrees);

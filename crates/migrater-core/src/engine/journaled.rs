@@ -128,10 +128,36 @@ pub(super) async fn run(
                 .journal(&current.outcome(StepResult::Failed))
                 .await
                 .map_err(Error::Driver)?;
-            return Err(Error::StepFailed {
-                migration: job.name.to_owned(),
-                step,
-                source,
+            let operation = &job.operations[position];
+            let said = source
+                .downcast_ref::<StatementError>()
+                .and_then(StatementError::left)
+                .map(str::to_owned);
+            let clean = !matches!(operation, Operation::Custom { .. })
+                && rendered.0 == position
+                && rendered
+                    .1
+                    .get(index - first)
+                    .is_some_and(|sql| driver.fails_cleanly(operation, sql));
+            let left = said.or_else(|| {
+                (!clean).then(|| {
+                    "may have left something behind; look at the database before the next run"
+                        .to_owned()
+                })
+            });
+            let migration = job.name.to_owned();
+            return Err(match left {
+                Some(left) => Error::StepLeft {
+                    migration,
+                    step,
+                    left,
+                    source,
+                },
+                None => Error::StepFailed {
+                    migration,
+                    step,
+                    source,
+                },
             });
         }
         context.emit(&Event::StatementFinished {

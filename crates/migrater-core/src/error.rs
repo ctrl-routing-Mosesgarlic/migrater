@@ -134,8 +134,25 @@ pub enum Error {
     },
     #[error("another run holds the migration lock; gave up after {}", humanize(*waited))]
     LockTimeout { waited: Duration },
-    #[error("the run was cancelled before it changed anything")]
+    #[error("the run was cancelled; `cargo db migrate:status` shows what is done")]
     Cancelled,
+    /// A statement outside a transaction failed and left something behind,
+    /// or may have.
+    #[error("`{migration}` failed at statement {step} and {left}")]
+    StepLeft {
+        migration: String,
+        step: u32,
+        left: String,
+        #[source]
+        source: DriverError,
+    },
+    /// A migration ended the transaction it ran in and then failed.
+    #[error("`{migration}` failed after it had ended its own transaction, so part of it is kept")]
+    TransactionEnded {
+        migration: String,
+        #[source]
+        source: DriverError,
+    },
     #[error("{0}")]
     Refused(String),
     #[error("{0}")]
@@ -240,7 +257,9 @@ impl Error {
             Self::Operation { .. } | Self::SeedFailed { .. } | Self::Cancelled => {
                 FailureKind::TransactionAborted
             }
-            Self::StepFailed { .. } => FailureKind::StepFailed,
+            Self::StepFailed { .. } | Self::StepLeft { .. } | Self::TransactionEnded { .. } => {
+                FailureKind::StepFailed
+            }
             Self::Ambiguous { .. } => FailureKind::AmbiguousOutcome,
             Self::RecoveryRequired(_) => FailureKind::RecoveryRequired,
             Self::Refused(_) => FailureKind::Refused,
@@ -276,6 +295,30 @@ impl Error {
                         step - 1
                     )
                 },
+            ],
+            Self::StepLeft {
+                migration,
+                step,
+                left,
+                source,
+            } => {
+                let mut lines = vec![
+                    format!("`{migration}` failed: {}", reason(source.as_ref())),
+                    format!("It {left}."),
+                ];
+                if *step > 1 {
+                    lines.push(format!(
+                        "{} earlier statement(s) of `{migration}` are kept; run `cargo db recover` before the next run.",
+                        step - 1
+                    ));
+                }
+                lines
+            }
+            Self::TransactionEnded { migration, source } => vec![
+                format!("`{migration}` failed: {}", reason(source.as_ref())),
+                format!(
+                    "`{migration}` ends its transaction itself (COMMIT or ROLLBACK), so part of it is kept. Look at the database, then run `cargo db recover`."
+                ),
             ],
             Self::Partial { completed, source } => {
                 let mut lines = source.explain();
@@ -348,6 +391,7 @@ pub struct StatementError {
     message: String,
     line: Option<usize>,
     in_file: bool,
+    left: Option<String>,
     source: DriverError,
 }
 
@@ -358,8 +402,21 @@ impl StatementError {
             message: message.into(),
             line,
             in_file: false,
+            left: None,
             source,
         }
+    }
+
+    /// Says what the failed statement left behind, to follow "it": such as
+    /// "left the invalid index `i`".
+    #[must_use]
+    pub fn leaving(mut self, left: impl Into<String>) -> Self {
+        self.left = Some(left.into());
+        self
+    }
+
+    pub fn left(&self) -> Option<&str> {
+        self.left.as_deref()
     }
 
     pub fn message(&self) -> &str {

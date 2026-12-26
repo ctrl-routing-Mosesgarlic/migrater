@@ -48,3 +48,11 @@ pub(crate) fn words(statement: &str, limit: usize) -> Vec<String> {
     }
     words
 }
+
+/// Whether the first word of a statement is one of these.
+#[cfg(any(feature = "postgres", feature = "mysql"))]
+pub(crate) fn starts_with(statement: &str, expected: &[&str]) -> bool {
+    words(statement, 1)
+        .first()
+        .is_some_and(|word| expected.iter().any(|e| word.eq_ignore_ascii_case(e)))
+}

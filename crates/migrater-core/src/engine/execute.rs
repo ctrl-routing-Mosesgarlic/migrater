@@ -305,7 +305,44 @@ impl Executor<'_> {
                 // Report the cause. If the rollback fails too, the
                 // connection is gone and the server rolls back.
                 let _ = tx.rollback().await;
-                Err(error)
+                Err(self.ended_itself(session, group, error).await)
+            }
+        }
+    }
+
+    /// SQL and native code can end the transaction they run in. Then this
+    /// run's intent is still in the journal after the rollback.
+    async fn ended_itself(
+        &self,
+        session: &mut dyn DynSession,
+        group: &[Work],
+        error: Error,
+    ) -> Error {
+        let foreign = group
+            .iter()
+            .flat_map(Work::operations)
+            .any(|operation| matches!(operation, Operation::RawSql(_) | Operation::Custom { .. }));
+        let Error::Operation {
+            migration,
+            operation,
+            source,
+        } = error
+        else {
+            return error;
+        };
+        let run_id = self.context.metadata.run_id.as_str();
+        let kept = foreign
+            && session
+                .snapshot()
+                .await
+                .is_ok_and(|snapshot| snapshot.open.iter().any(|step| step.run_id == run_id));
+        if kept {
+            Error::TransactionEnded { migration, source }
+        } else {
+            Error::Operation {
+                migration,
+                operation,
+                source,
             }
         }
     }

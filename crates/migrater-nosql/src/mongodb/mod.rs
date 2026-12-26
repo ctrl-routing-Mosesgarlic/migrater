@@ -15,7 +15,7 @@ use migrater_core::{
     DriverError, Error, HistoryChange, HistoryStore, InventoryChange, JournalEntry, JournalStore,
     LockOutcome, LockPolicy, ManagedObject, OpenStep, Phase, RedactedTarget, ResolvedConfig, RunId,
     SchemaInspector, SchemaSnapshot, Secret, SeedRecord, SeedRow, SeedValue, Session, Snapshot,
-    StepResult, Tx, Version,
+    StatementError, StepResult, Tx, Version,
 };
 use migrater_schema::{Backend, Identifier, ObjectRef, Operation};
 use mongodb::bson::{Bson, DateTime, Document, doc};
@@ -34,6 +34,28 @@ pub(crate) fn classify(error: mongodb::error::Error) -> DriverError {
         | ErrorKind::ConnectionPoolCleared { .. }
         | ErrorKind::ServerSelection { .. } => Box::new(ConnectionLost(error.to_string())),
         _ => Box::new(error),
+    }
+}
+
+/// A write command replies `ok: 1` even when some of its writes failed, and
+/// lists those inside the reply. How many succeeded it does not say reliably.
+fn accepted(reply: &Document) -> Result<(), DriverError> {
+    let failed = reply
+        .get_array("writeErrors")
+        .ok()
+        .and_then(|errors| errors.first())
+        .and_then(Bson::as_document)
+        .or_else(|| reply.get_document("writeConcernError").ok());
+    match failed {
+        None => Ok(()),
+        Some(error) => {
+            let message = error.get_str("errmsg").unwrap_or("a write failed");
+            Err(Box::new(
+                StatementError::new(message, None, message.into()).leaving(
+                    "may have left some documents changed; look at them before the next run",
+                ),
+            ))
+        }
     }
 }
 
@@ -583,6 +605,11 @@ impl Driver for Mongodb {
         }
     }
 
+    /// An update of many documents stops at the one that fails.
+    fn fails_cleanly(&self, operation: &Operation, _statement: &str) -> bool {
+        !matches!(operation, Operation::UpdateDocuments { .. })
+    }
+
     fn batch_atomic(&self) -> bool {
         false
     }
@@ -771,7 +798,8 @@ impl Session for MongodbSession {
                 .await
                 .map_err(classify)?;
         } else {
-            self.db.run_command(command).await.map_err(classify)?;
+            let reply = self.db.run_command(command).await.map_err(classify)?;
+            accepted(&reply)?;
         }
         Ok(())
     }
@@ -834,12 +862,12 @@ impl Tx for MongodbTx<'_> {
             return Err("a MongoDB statement is one command document".into());
         };
         let command = render::document(map);
-        match &mut self.session {
+        let reply = match &mut self.session {
             Some(session) => self.owner.db.run_command(command).session(session).await,
             None => self.owner.db.run_command(command).await,
         }
         .map_err(classify)?;
-        Ok(())
+        accepted(&reply)
     }
 
     async fn insert_rows(&mut self, table: &Identifier, rows: &[SeedRow]) -> Outcome<()> {

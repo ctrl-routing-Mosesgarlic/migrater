@@ -113,6 +113,11 @@ impl Driver for Mysql {
         }
     }
 
+    /// A procedure may commit and then fail.
+    fn fails_cleanly(&self, _operation: &Operation, statement: &str) -> bool {
+        !crate::words::starts_with(statement, &["CALL"])
+    }
+
     fn batch_atomic(&self) -> bool {
         false
     }
