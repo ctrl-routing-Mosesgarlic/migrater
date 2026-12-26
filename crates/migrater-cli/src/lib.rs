@@ -152,11 +152,11 @@ async fn dispatch(context: &Context<'_>, command: &Command) -> migrater::Result<
 
 /// `error: ...` on stderr, with the cause chain and what to do next.
 fn report_error(printer: &Printer, error: &migrater::Error) {
-    printer.warn(&format!("error: {error}"));
-    let mut source = std::error::Error::source(error);
-    while let Some(cause) = source {
-        printer.warn(&format!("  caused by: {cause}"));
-        source = cause.source();
+    for (index, line) in error.explain().iter().enumerate() {
+        printer.warn(&format!(
+            "{}{line}",
+            if index == 0 { "error: " } else { "  " }
+        ));
     }
     let hint = match error.kind() {
         migrater::FailureKind::Contention => {

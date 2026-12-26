@@ -184,18 +184,19 @@ fn fail(command: &str, message: &str) -> ExitCode {
 
 fn finish(result: Result<Done>) -> Done {
     result.unwrap_or_else(|error| {
-        say(&format!("error: {error}"));
-        let mut source = std::error::Error::source(&error);
-        while let Some(cause) = source {
-            say(&format!("  caused by: {cause}"));
-            source = cause.source();
+        let lines = error.explain();
+        for (index, line) in lines.iter().enumerate() {
+            say(&format!(
+                "{}{line}",
+                if index == 0 { "error: " } else { "  " }
+            ));
         }
         Done {
             code: exit::code(error.kind()),
             dry_run: false,
             batch: None,
             steps: Vec::new(),
-            notes: vec![error.to_string()],
+            notes: lines,
         }
     })
 }

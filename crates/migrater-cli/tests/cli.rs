@@ -825,3 +825,39 @@ fn snapshot(dir: &Path) -> std::collections::BTreeMap<String, String> {
         })
         .collect()
 }
+
+// M6: the reason comes first and once, then what stays applied.
+#[test]
+fn a_failure_starts_with_what_failed_and_why() {
+    let dir = tempfile::tempdir().unwrap();
+    db(dir.path()).arg("init").assert().success();
+    let folder = dir.path().join("database/migrations");
+    for (version, name) in [("100", "one"), ("200", "two")] {
+        std::fs::write(
+            folder.join(format!("20261217000{version}_{name}.toml")),
+            USERS
+                .replace("20261217000100", &format!("20261217000{version}"))
+                .replace("create_users", name)
+                .replace("\"users\"", &format!("\"{name}\"")),
+        )
+        .unwrap();
+    }
+    std::fs::write(
+        folder.join("20261217000300_bad.up.sql"),
+        "-- migrater: transaction = \"disabled\"\nSELECT 1;\nINSERT INTO nowhere VALUES (1);\n",
+    )
+    .unwrap();
+    std::fs::write(folder.join("20261217000300_bad.down.sql"), "SELECT 1;\n").unwrap();
+    let output = db(dir.path()).arg("migrate").output().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let text = String::from_utf8(output.stderr).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    assert!(lines[0].starts_with("error: `bad` failed: "), "{text}");
+    assert_eq!(text.matches("no such table: nowhere").count(), 1, "{text}");
+    assert!(lines[0].contains("no such table: nowhere"), "{text}");
+    assert!(text.contains("Kept from this run: one, two"), "{text}");
+    assert!(
+        text.contains("1 earlier statement(s) of `bad` are kept"),
+        "{text}"
+    );
+}

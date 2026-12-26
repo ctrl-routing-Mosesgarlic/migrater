@@ -237,6 +237,74 @@ impl Error {
     }
 }
 
+impl Error {
+    /// The failure for a person, one line each: what failed and why, then
+    /// what is kept. Nothing is said twice.
+    pub fn explain(&self) -> Vec<String> {
+        match self {
+            Self::Operation {
+                migration, source, ..
+            } => vec![
+                format!("`{migration}` failed: {}", reason(source.as_ref())),
+                format!("Nothing of `{migration}` was kept."),
+            ],
+            Self::StepFailed {
+                migration,
+                step,
+                source,
+            } => vec![
+                format!("`{migration}` failed: {}", reason(source.as_ref())),
+                if *step == 1 {
+                    format!("Nothing of `{migration}` was kept.")
+                } else {
+                    format!(
+                        "{} earlier statement(s) of `{migration}` are kept; run `cargo db recover` before the next run.",
+                        step - 1
+                    )
+                },
+            ],
+            Self::Partial { completed, source } => {
+                let mut lines = source.explain();
+                let kept = completed.join(", ");
+                lines.push(match source.as_ref() {
+                    Self::Operation { .. } | Self::StepFailed { step: 1, .. } => format!(
+                        "Kept from this run: {kept}. Correct the problem and run the command again; it goes on from there."
+                    ),
+                    _ => format!("Kept from this run: {kept}."),
+                });
+                lines
+            }
+            other => {
+                let mut lines = vec![other.to_string()];
+                let mut source = std::error::Error::source(other);
+                while let Some(cause) = source {
+                    let text = cause.to_string();
+                    if !lines.iter().any(|line| line.contains(&text)) {
+                        lines.push(format!("caused by: {text}"));
+                    }
+                    source = cause.source();
+                }
+                lines
+            }
+        }
+    }
+}
+
+/// An error and its causes in one line, without repetition.
+fn reason(error: &(dyn std::error::Error + 'static)) -> String {
+    let mut text = error.to_string();
+    let mut source = error.source();
+    while let Some(cause) = source {
+        let next = cause.to_string();
+        if !text.contains(&next) {
+            text += ": ";
+            text += &next;
+        }
+        source = cause.source();
+    }
+    text
+}
+
 /// Returned by a driver that would have to create or change something to read.
 #[derive(Debug, thiserror::Error)]
 #[error("read refused: {0}")]
