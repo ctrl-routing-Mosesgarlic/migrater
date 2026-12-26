@@ -19,3 +19,9 @@ builds = { max-threads = 1 }
 filter = "binary(install) | binary(native) | binary(ui)"
 test-group = "builds"
 slow-timeout = { period = "300s", terminate-after = 4 }
+
+# A new database, and often a new process, for every point at which a fresh
+# can stop.
+[[profile.default.overrides]]
+filter = "test(/never_disagrees$/)"
+slow-timeout = { period = "300s", terminate-after = 4 }
