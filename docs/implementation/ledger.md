@@ -56,7 +56,8 @@ The [ordered checklist](../MIGRATER_IMPLEMENTATION_GUIDE.md#15-ordered-build-che
 
 - `v0.1.0` marks e216e95, where all 14 jobs passed.
 - The first project to use it reported 11 faults. [Faults found in 0.1.0](faults-0.1.0.md) gives the result, the commit and the test of each, and of one more that was found on the way. They touch rows 14, 15, 17, 18, 22, 29 and 30, which stay `done` on the proof they name.
-- 0.1.1 has passed locally so far and waits for CI.
+- CI on 412245c: `ci`, `msrv`, `platforms` and seven of nine `services` jobs passed. PostgreSQL 15 and 16 failed in one new test: the saved 0.1.0 database held `SET transaction_timeout`, which `pg_dump` 17 writes and older servers do not know. The line is gone from the test file; Migrater itself did not change. The suites pass locally on 15.19, 16.15, 17.11, 18.6 and 19rc1.
+- 0.1.1 waits for green CI on the commit that `v0.1.1` will mark.
 
 ## Changes after the audit, 2026-12-25
 
