@@ -28,6 +28,7 @@ migrater-macros = { workspace = true, optional = true }
 migrater-sql = { workspace = true, optional = true }
 migrater-nosql = { workspace = true, optional = true }
 serde_json.workspace = true
+tracing.workspace = true
 tokio = { workspace = true, features = ["rt"] }
 
 [dev-dependencies]

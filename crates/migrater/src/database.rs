@@ -55,6 +55,22 @@ impl Database {
         DirectorySource::new(&self.config.migrations).load()
     }
 
+    /// The migrations in the project's folder that `registry` does not hold,
+    /// by name. A folder that cannot be read holds none.
+    pub fn files_not_in(&self, registry: &Registry) -> Vec<String> {
+        let (Ok(files), Ok(known)) = (
+            self.registry().and_then(|files| files.compile()),
+            registry.compile(),
+        ) else {
+            return Vec::new();
+        };
+        files
+            .iter()
+            .filter(|file| !known.iter().any(|m| m.meta.version == file.meta.version))
+            .map(|file| file.meta.name.clone())
+            .collect()
+    }
+
     /// The seeders directory of the project.
     pub fn seeders(&self) -> Result<SeedRegistry> {
         discover_seeders(&self.config.seeders)

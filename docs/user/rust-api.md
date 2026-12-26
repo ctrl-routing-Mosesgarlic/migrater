@@ -49,10 +49,34 @@ Types: `BigInt`, `Integer`, `Decimal(precision, scale)`, `String`, `String(n)`, 
 
 ## Embedding
 
+An application can apply its migrations when it starts. Choose where they come from:
+
+| The migrations are | Call |
+|---|---|
+| files in the project's folder, deployed with the program | `migrater::embedded_files(config).await?` |
+| written in Rust | `migrater::embedded(config, register_migrations![...]).await?` |
+| SQL files compiled into the program | `migrater::embedded(config, registry).await?`, with the registry below |
+
 ```rust
 let config = migrater::ResolvedConfig::load(&migrater::Overrides::default())?;
+let report = migrater::embedded_files(config).await?;
+```
+
+`embedded_files` fails when the folder holds no migrations. `embedded` applies **only** what is in the registry. If the project's folder holds other files, it logs a warning through `tracing` and leaves them out.
+
+To compile SQL files into the program, so that it needs no folder:
+
+```rust
+let registry = migrater::Registry::default().with(migrater::parse_sql_pair(
+    20261226000100,
+    "create_users",
+    include_str!("../database/migrations/20261226000100_create_users.up.sql"),
+    Some(include_str!("../database/migrations/20261226000100_create_users.down.sql")),
+)?);
 let report = migrater::embedded(config, registry).await?;
 ```
+
+Use the version and the name of the file, so that the program and `cargo db` share one history. Several instances may start at once: one applies, the others wait and go on.
 
 Or step by step:
 

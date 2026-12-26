@@ -22,7 +22,7 @@ pub mod runner;
 
 pub use backend::driver;
 pub use database::{Database, Inspector};
-pub use embed::embedded;
+pub use embed::{embedded, embedded_files};
 pub use migrater_core::config::{
     Location, Overrides, ResolvedConnection, Tls, UrlSource, parse_duration as config_duration,
 };
