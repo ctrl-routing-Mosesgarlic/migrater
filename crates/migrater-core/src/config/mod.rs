@@ -69,6 +69,17 @@ pub enum UrlSource {
     Value(Secret),
 }
 
+/// Checks a name in the configuration; the message says which setting it is.
+fn named(setting: &str, value: &str) -> std::result::Result<(), String> {
+    if crate::Name::is_valid(value) {
+        Ok(())
+    } else {
+        Err(format!(
+            "{setting} is not a valid name: use a lowercase letter, then up to 62 lowercase letters, digits or underscores"
+        ))
+    }
+}
+
 /// Where the database is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Location {
@@ -204,7 +215,7 @@ impl ResolvedConfig {
         let root = path
             .parent()
             .map_or_else(|| PathBuf::from("."), Path::to_owned);
-        crate::Name::new(project)?;
+        named(&format!("`project = \"{project}\"`"), project).map_err(Error::Configuration)?;
         Ok(Self {
             file: None,
             migrations: root.join("database/migrations"),
@@ -246,7 +257,7 @@ impl ResolvedConfig {
 
     /// A remote project defined in code; the URL stays a secret.
     pub fn url(project: &str, backend: Backend, url: Secret) -> Result<Self> {
-        crate::Name::new(project)?;
+        named(&format!("`project = \"{project}\"`"), project).map_err(Error::Configuration)?;
         let root = PathBuf::from(".");
         Ok(Self {
             file: None,

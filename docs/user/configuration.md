@@ -29,6 +29,7 @@ schema = "public"
 - **Discovery:** `--config`, else `MIGRATER_CONFIG`, else the nearest `migrater.toml` walking up from the working directory. `migrater.toml` and `.migrater.toml` in one directory is an error.
 - **Precedence:** command-line flags, then `MIGRATER_CONNECTION`, `MIGRATER_MIGRATIONS` and `MIGRATER_LOCK_WAIT`, then the file, then defaults.
 - **Paths** resolve against the directory of the configuration file, never the working directory.
+- **Names:** `project`, the names of connections and `schema` start with a lowercase letter, then have up to 62 lowercase letters, digits or underscores. `otc_comms` is a name, `otc-comms` is not. Choose `project` once: history belongs to it, and with another name Migrater sees no history.
 - **Unknown keys are errors.** A literal `url` is refused with a message to use `url_env` (an environment variable name) or `url_file` (a file holding the URL). The URL is read only when a connection opens, so `migrate:validate --offline`, `init` and `make:*` work without it, and it never appears in output.
 - **Every connection is validated**, not only the one in use.
 - `tls = "disabled"` turns TLS off for a remote PostgreSQL, MySQL or MongoDB connection and prints a warning on every run. Without it, remote servers need TLS with certificate verification; `localhost` and Unix sockets do not.

@@ -6,7 +6,7 @@ use migrater_schema::Backend;
 use serde::Deserialize;
 
 use super::{Discovered, Location, Overrides, ResolvedConfig, ResolvedConnection, Tls, UrlSource};
-use crate::{Environment, Error, Name, Result};
+use crate::{Environment, Error, Result};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -99,7 +99,7 @@ impl Discovered {
                 file.format
             )));
         }
-        Name::new(&file.project).map_err(|e| at(e.to_string()))?;
+        super::named(&format!("`project = \"{0}\"`", file.project), &file.project).map_err(at)?;
         let root = self
             .path
             .parent()
@@ -129,7 +129,7 @@ impl Discovered {
             ))
         })?;
         for name in file.connections.keys() {
-            Name::new(name).map_err(|e| at(e.to_string()))?;
+            super::named(&format!("the connection `{name}`"), name).map_err(at)?;
         }
         if !file.connections.contains_key(&file.default_connection) {
             return Err(at(format!(
@@ -263,7 +263,7 @@ fn resolve_connection(
         }
     };
     if let Some(schema) = &connection.schema {
-        Name::new(schema).map_err(|e| at(e.to_string()))?;
+        super::named(&format!("`schema = \"{schema}\"`"), schema).map_err(at)?;
     }
     let lock_wait = match (
         overrides.lock_wait,

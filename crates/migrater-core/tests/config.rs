@@ -55,3 +55,32 @@ fn two_candidates_and_no_file_are_configuration_errors() {
     });
     assert_eq!(explicit.unwrap_err().kind(), FailureKind::Configuration);
 }
+
+// M9: a bad name says which setting it is.
+#[test]
+fn a_bad_name_says_which_setting_it_is() {
+    for (from, to, says) in [
+        ("\"shop\"", "\"otc-comms\"", "`project = \"otc-comms\"`"),
+        ("local", "my-db", "the connection `my-db`"),
+        (
+            "environment = \"test\"",
+            "schema = \"Core\"",
+            "`schema = \"Core\"`",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("migrater.toml"), CONFIG.replace(from, to)).unwrap();
+        let error = load(dir.path()).unwrap_err();
+        assert_eq!(error.kind(), FailureKind::Configuration);
+        let text = error.to_string();
+        assert!(
+            text.contains(says) && text.contains("lowercase letter"),
+            "{text}"
+        );
+    }
+    let error = ResolvedConfig::sqlite("otc-comms", "a.db").unwrap_err();
+    assert!(
+        error.to_string().contains("`project = \"otc-comms\"`"),
+        "{error}"
+    );
+}
