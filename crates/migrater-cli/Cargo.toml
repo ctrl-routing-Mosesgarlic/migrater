@@ -17,9 +17,18 @@ workspace = true
 name = "cargo-db"
 path = "src/bin/cargo_db.rs"
 
+# Every database by default. For one only:
+# cargo install migrater-cli --no-default-features --features postgres
+[features]
+default = ["sqlite", "postgres", "mysql", "mongodb"]
+sqlite = ["migrater/sqlite"]
+postgres = ["migrater/postgres"]
+mysql = ["migrater/mysql"]
+mongodb = ["migrater/mongodb"]
+
 [dependencies]
 clap.workspace = true
-migrater = { workspace = true, features = ["sqlite", "postgres", "mysql", "mongodb"] }
+migrater.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["signal"] }
 tracing.workspace = true

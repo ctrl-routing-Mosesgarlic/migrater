@@ -6,6 +6,8 @@ Install the one command, `cargo db`:
 cargo install migrater-cli
 ```
 
+It includes every database. For one only, which is smaller and builds faster, add `--no-default-features --features postgres` (or `sqlite`, `mysql`, `mongodb`).
+
 Create a project with a SQLite database and write the first migration:
 
 ```sh

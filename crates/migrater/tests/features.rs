@@ -100,6 +100,18 @@ fn a_feature_builds_only_its_own_driver() {
         assert_eq!(found, driver.into_iter().collect::<Vec<_>>(), "{feature}");
     }
     let all = ["mongodb", "sqlx-mysql", "sqlx-postgres", "sqlx-sqlite"];
+    // M10: the command can be built for one database too.
+    for (feature, driver) in [
+        ("sqlite", "sqlx-sqlite"),
+        ("postgres", "sqlx-postgres"),
+        ("mysql", "sqlx-mysql"),
+        ("mongodb", "mongodb"),
+    ] {
+        assert_eq!(
+            drivers("migrater-cli", &["--no-default-features", "--features", feature]),
+            [driver]
+        );
+    }
     assert_eq!(
         drivers("migrater-cli", &[]),
         all,
