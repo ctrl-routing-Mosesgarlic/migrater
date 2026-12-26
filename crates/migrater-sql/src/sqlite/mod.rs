@@ -154,6 +154,10 @@ impl Driver for Sqlite {
         }
     }
 
+    fn outside_only(&self, operation: &Operation) -> Vec<(usize, String)> {
+        crate::outside::outside_only(operation, Backend::Sqlite)
+    }
+
     fn batch_atomic(&self) -> bool {
         true
     }

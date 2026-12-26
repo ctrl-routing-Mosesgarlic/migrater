@@ -23,6 +23,7 @@ pub trait DynDriver: Send + Sync {
     fn capability(&self, operation: &Operation) -> Capability;
     fn batch_atomic(&self) -> bool;
     fn reset_atomic(&self) -> bool;
+    fn outside_only(&self, operation: &Operation) -> Vec<(usize, String)>;
     fn read_leftovers<'a>(
         &'a self,
         replay: &'a [Operation],
@@ -89,6 +90,9 @@ where
     }
     fn reset_atomic(&self) -> bool {
         Driver::reset_atomic(self)
+    }
+    fn outside_only(&self, operation: &Operation) -> Vec<(usize, String)> {
+        Driver::outside_only(self, operation)
     }
     fn read_leftovers<'a>(
         &'a self,

@@ -1003,3 +1003,34 @@ async fn an_interrupted_step_in_production_is_resolved_by_name() {
         .assert()
         .code(6);
 }
+
+// M11 through the command: a warning, not a failure, also offline.
+#[test]
+fn validate_warns_about_statements_that_need_no_transaction() {
+    let dir = tempfile::tempdir().unwrap();
+    db(dir.path()).arg("init").assert().success();
+    let folder = dir.path().join("database/migrations");
+    std::fs::write(
+        folder.join("20261217000100_tidy.up.sql"),
+        "SELECT 1;\nVACUUM;\n",
+    )
+    .unwrap();
+    std::fs::write(folder.join("20261217000100_tidy.down.sql"), "SELECT 1;\n").unwrap();
+    for args in [
+        &["migrate:validate"][..],
+        &["migrate:validate", "--offline"],
+    ] {
+        db(dir.path())
+            .args(args)
+            .assert()
+            .success()
+            .stderr(predicate::str::contains(
+                "warning: `tidy` (up, line 2): VACUUM cannot run inside a transaction",
+            ));
+        let json = report(db(dir.path()).args(args), 0);
+        assert!(
+            json["notes"][0].as_str().unwrap().contains("VACUUM"),
+            "{json}"
+        );
+    }
+}

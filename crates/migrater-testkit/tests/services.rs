@@ -1479,6 +1479,58 @@ async fn baseline_takes_a_persons_word_only_for_what_it_cannot_check(fixture: Fi
     assert!(database.migrate(&all).await.unwrap().applied.is_empty());
 }
 
+// M11: a statement that cannot run in the transaction it would get is
+// warned about, with no database needed, and really does fail there.
+async fn a_statement_that_needs_no_transaction_is_warned_about(fixture: Fixture) {
+    let (setup, statement) = match fixture.backend {
+        Backend::Postgres => (
+            "CREATE TABLE d (id int);",
+            "CREATE INDEX CONCURRENTLY d_id ON d (id);",
+        ),
+        Backend::Sqlite => ("CREATE TABLE d (id int);", "VACUUM;"),
+        // Everything runs outside a transaction there.
+        Backend::Mysql => ("CREATE TABLE d (id int);", "OPTIMIZE TABLE d;"),
+        _ => return,
+    };
+    let database = fixture.database().await;
+    let plain = [
+        sql_file(20_260_101_000_001, "d", setup, "DROP TABLE d;"),
+        sql_file(
+            20_260_101_000_002,
+            "later",
+            &format!("SELECT 1;\n{statement}"),
+            "SELECT 1;",
+        ),
+    ];
+    let warnings = |all: &[FileMigration]| database.warnings(&registry(all.to_vec())).unwrap();
+    if fixture.backend == Backend::Mysql {
+        assert!(warnings(&plain).is_empty());
+        migrate(&fixture, plain.to_vec()).await.unwrap();
+        return;
+    }
+    let found = warnings(&plain);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0].contains("`later`") && found[0].contains("line 2"),
+        "{found:?}"
+    );
+    assert!(
+        migrate(&fixture, plain.to_vec()).await.is_err(),
+        "the warning is right"
+    );
+    let outside = [
+        plain[0].clone(),
+        sql_file(
+            20_260_101_000_002,
+            "later",
+            &format!("-- migrater: transaction = \"disabled\"\n{statement}"),
+            "SELECT 1;",
+        ),
+    ];
+    assert!(warnings(&outside).is_empty());
+    migrate(&fixture, outside.to_vec()).await.unwrap();
+}
+
 /// An error and everything that caused it, one line each.
 fn chain(error: &Error) -> String {
     let mut text = error.to_string();
@@ -1849,6 +1901,7 @@ macro_rules! suite {
             case!(an_unreachable_server_is_a_database_error);
             case!(a_named_step_can_be_marked_in_production);
             case!(baseline_takes_a_persons_word_only_for_what_it_cannot_check);
+            case!(a_statement_that_needs_no_transaction_is_warned_about);
             case!(a_failed_resume_can_be_resumed);
             case!(a_fresh_killed_anywhere_never_disagrees);
             case!(a_fresh_stopped_anywhere_never_disagrees);

@@ -160,6 +160,12 @@ impl Database {
             .any(|step| step.direction == migrater_core::Direction::Fresh))
     }
 
+    /// Statements that are valid but would fail when they run, such as
+    /// `CREATE INDEX CONCURRENTLY` inside a transaction. Opens no connection.
+    pub fn warnings(&self, registry: &Registry) -> Result<Vec<String>> {
+        migrater_core::warnings(registry, self.driver()?.as_ref())
+    }
+
     /// Resolves steps an earlier run left unfinished.
     pub async fn recover(&self, registry: &Registry, action: RecoverAction) -> Result<Vec<String>> {
         let resolved = migrater_core::recover(

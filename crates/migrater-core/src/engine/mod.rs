@@ -272,6 +272,33 @@ pub async fn validate(
     })
 }
 
+/// What would fail when it runs, although the files are valid: statements
+/// that cannot run in the transaction their migration gets. Reads only the
+/// registry.
+pub fn warnings(registry: &Registry, driver: &dyn DynDriver) -> Result<Vec<String>> {
+    let mut found = Vec::new();
+    for migration in plan::select(registry.compile()?, Some(driver.backend())) {
+        for (side, operations) in [("up", &migration.up), ("down", &migration.down)] {
+            let outside = migration.meta.transaction == crate::TransactionMode::Disabled
+                || operations.iter().any(|operation| {
+                    driver.capability(operation) == crate::Capability::OutsideTransaction
+                });
+            if outside || migration.meta.draft {
+                continue;
+            }
+            for operation in operations {
+                for (line, statement) in driver.outside_only(operation) {
+                    found.push(format!(
+                        "`{}` ({side}, line {line}): {statement} cannot run inside a transaction; set `transaction = \"disabled\"` for this migration",
+                        migration.meta.name
+                    ));
+                }
+            }
+        }
+    }
+    Ok(found)
+}
+
 /// Every migration and history row, drafts included, with all drift
 /// reported at once. Reads only through `read_snapshot` (D1).
 pub async fn status(registry: &Registry, driver: &dyn DynDriver) -> Result<Vec<StatusRow>> {

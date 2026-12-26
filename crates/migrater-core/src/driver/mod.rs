@@ -59,6 +59,13 @@ pub trait Driver: Send + Sync {
     /// journal numbers.
     fn preview(&self, operation: &Operation) -> Outcome<Vec<String>>;
 
+    /// The statements of an operation that would fail inside a transaction,
+    /// each with its line in the text. Reads nothing.
+    fn outside_only(&self, operation: &Operation) -> Vec<(usize, String)> {
+        let _ = operation;
+        Vec::new()
+    }
+
     /// Must not create the database, the history table, a lock or a file (D1).
     fn read_snapshot(&self) -> impl Future<Output = Outcome<Snapshot>> + Send;
 

@@ -7,7 +7,7 @@ Every command is `cargo db <command>`. Global flags: `--config PATH`, `--connect
 | `init [--backend sqlite\|postgres\|mysql\|mongodb] [--format toml\|sql]` | files | refuses to overwrite | Writes `migrater.toml`, `database/migrations` and `database/seeders` |
 | `make:migration <name> [--format toml\|sql]` | files | exclusive create | A draft with a unique UTC version, bumped a second on collision |
 | `make:seeder <name> [--format toml\|sql]` | files | exclusive create | A draft seeder |
-| `migrate:validate [--offline]` | nothing | read-only | Registry, graph, capabilities and, with a connection, history drift; drafts are warnings |
+| `migrate:validate [--offline]` | nothing | read-only | Registry, graph, capabilities and, with a connection, history drift. Drafts are warnings, and so are statements that would fail in the transaction they get, such as `CREATE INDEX CONCURRENTLY` or `VACUUM` |
 | `migrate:status` | nothing | read-only | Every migration: pending, applied (batch, time), changed, missing, interrupted, failed, ambiguous, out of order, draft |
 | `migrate [--dry-run] [--seed] [--allow-out-of-order]` | yes | lock | Applies pending migrations as one batch |
 | `migrate:rollback [--steps N] [--dry-run] --confirm` | yes | destructive | Undoes the last N batches (default 1) in recorded order |

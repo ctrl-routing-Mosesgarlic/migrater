@@ -29,6 +29,10 @@ pub async fn run(context: &Context<'_>, offline: bool) -> Result<Outcome> {
             duration_ms: None,
         });
     }
+    for warning in database.warnings(&registry)? {
+        printer.warn(&format!("warning: {warning}"));
+        outcome.notes.push(warning);
+    }
     for row in &validation.drift {
         printer.warn(&format!(
             "{} {}: {}",

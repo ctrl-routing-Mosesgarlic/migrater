@@ -108,7 +108,10 @@ fn a_feature_builds_only_its_own_driver() {
         ("mongodb", "mongodb"),
     ] {
         assert_eq!(
-            drivers("migrater-cli", &["--no-default-features", "--features", feature]),
+            drivers(
+                "migrater-cli",
+                &["--no-default-features", "--features", feature]
+            ),
             [driver]
         );
     }

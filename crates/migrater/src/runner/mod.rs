@@ -256,6 +256,10 @@ async fn run(invocation: &Invocation, native: Registry) -> Result<Done> {
                     })
                     .collect(),
             );
+            for warning in database.warnings(&registry)? {
+                say(&format!("warning: {warning}"));
+                result.notes.push(warning);
+            }
             for row in &validation.drift {
                 result.steps.push(Line {
                     name: row.name.clone(),
