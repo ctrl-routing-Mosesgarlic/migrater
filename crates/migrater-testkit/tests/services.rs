@@ -1533,20 +1533,23 @@ async fn a_statement_that_needs_no_transaction_is_warned_about(fixture: Fixture)
 }
 
 /// A dump made by the released 0.1.0, and the migrations it had applied.
-fn released(file: &str) -> std::path::PathBuf {
+fn released(version: &str, file: &str) -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("fixtures/v0.1.0")
+        .join("fixtures")
+        .join(version)
         .join(file)
 }
 
-async fn restore(fixture: &Fixture) {
+async fn restore(fixture: &Fixture, version: &str) {
     if fixture.sql() {
-        let dump = std::fs::read_to_string(released(&format!("{}.sql", fixture.backend))).unwrap();
+        let dump = std::fs::read_to_string(released(version, &format!("{}.sql", fixture.backend)))
+            .unwrap();
         fixture.execute(&dump).await;
         return;
     }
     let dump: Document =
-        serde_json::from_str(&std::fs::read_to_string(released("mongodb.json")).unwrap()).unwrap();
+        serde_json::from_str(&std::fs::read_to_string(released(version, "mongodb.json")).unwrap())
+            .unwrap();
     let client = mongodb::Client::with_uri_str(&fixture.url).await.unwrap();
     let db = client.default_database().unwrap();
     for (name, collection) in &dump {
@@ -1573,13 +1576,21 @@ async fn restore(fixture: &Fixture) {
 // A database migrated with 0.1.0 keeps working: the same history and
 // checksums, and every command that changes it.
 async fn a_database_of_0_1_0_keeps_working(fixture: Fixture) {
+    keeps_working(fixture, "v0.1.0").await;
+}
+
+async fn a_database_of_0_1_1_keeps_working(fixture: Fixture) {
+    keeps_working(fixture, "v0.1.1").await;
+}
+
+async fn keeps_working(fixture: Fixture, version: &str) {
     let fixture = Fixture {
         project: "upgrade".to_owned(),
         ..fixture
     };
-    restore(&fixture).await;
+    restore(&fixture, version).await;
     let folder = if fixture.sql() { "migrations" } else { "mongo" };
-    let files = migrater::DirectorySource::new(released(folder));
+    let files = migrater::DirectorySource::new(released("v0.1.0", folder));
     let all = migrater::Source::load(&files).unwrap();
     let count = i64::try_from(all.len()).unwrap();
     let database = fixture.database().await;
@@ -1615,7 +1626,7 @@ async fn a_database_of_0_1_0_keeps_working(fixture: Fixture) {
         .unwrap();
     plan.plan_rollback(1).unwrap().execute().await.unwrap();
     assert_eq!(fixture.history().await, count);
-    // Everything from the start, with the objects 0.1.0 recorded.
+    // Everything from the start, with the objects that version recorded.
     let plan = database
         .migrator(more.clone())
         .await
@@ -2284,6 +2295,7 @@ macro_rules! suite {
             case!(baseline_takes_a_persons_word_only_for_what_it_cannot_check);
             case!(a_statement_that_needs_no_transaction_is_warned_about);
             case!(a_database_of_0_1_0_keeps_working);
+            case!(a_database_of_0_1_1_keeps_working);
             case!(a_file_that_ends_its_transaction_is_told_so);
             case!(an_uncertain_failure_claims_nothing);
             case!(a_named_database_can_be_adopted_in_production);
