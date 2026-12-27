@@ -1,6 +1,6 @@
 # Faults found in 0.1.2
 
-Part of the [ledger](ledger.md). M17 to M19 were reported by the school system on 2026-12-27, from MySQL 8.0.46 and 8.4.
+Fixed in 0.1.3. Part of the [ledger](ledger.md). M17 to M19 were reported by the school system on 2026-12-27, from MySQL 8.0.46 and 8.4.
 
 | # | State | What it does now |
 |---|---|---|

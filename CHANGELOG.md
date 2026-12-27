@@ -4,6 +4,10 @@ All notable changes are recorded here. The format follows Keep a Changelog, and 
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-27
+
+Corrections found by the second project to use Migrater, on MySQL. Databases migrated with 0.1.0 to 0.1.2 keep working: nothing in their history, checksums or Migrater's own tables changes.
+
 ### Fixed
 
 - `baseline` refused a database after a `migrate` that had failed at its first statement and changed nothing. It now adopts it. A half-finished step still blocks, now with exit 5 instead of 3, its name and the way out.
