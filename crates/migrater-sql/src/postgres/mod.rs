@@ -183,6 +183,10 @@ impl Driver for Postgres {
         }
     }
 
+    fn transaction_control(&self, operation: &Operation) -> Vec<(usize, String)> {
+        crate::outside::transaction_control(operation, Backend::Postgres)
+    }
+
     fn outside_only(&self, operation: &Operation) -> Vec<(usize, String)> {
         crate::outside::outside_only(operation, Backend::Postgres)
     }

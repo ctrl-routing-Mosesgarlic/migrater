@@ -153,6 +153,10 @@ impl Driver for Mysql {
         false
     }
 
+    fn transaction_control(&self, operation: &Operation) -> Vec<(usize, String)> {
+        crate::outside::transaction_control(operation, Backend::Mysql)
+    }
+
     async fn read_missing(&self, operations: &[Operation]) -> Outcome<Vec<String>> {
         let lasting = crate::leftovers::lasting(operations, Backend::Mysql);
         let mut missing = Vec::new();

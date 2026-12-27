@@ -1870,6 +1870,22 @@ async fn an_empty_database_is_not_adopted(fixture: Fixture) {
     assert_eq!(adopted.unverified, ["one", "two"]);
 }
 
+// M16: a file that begins or ends a transaction itself is warned about.
+async fn transaction_control_in_a_file_is_warned_about(fixture: Fixture) {
+    if !fixture.sql() {
+        return; // No SQL files.
+    }
+    let database = fixture.database().await;
+    let up = "CREATE TABLE q1 (a INT);\n-- why: COMMIT\nCOMMIT;\nCREATE TABLE q2 (a INT);";
+    let file = sql_file(20_260_101_000_001, "c", up, "SELECT 'COMMIT';");
+    let warnings = database.warnings(&registry(vec![file])).unwrap();
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(
+        warnings[0].starts_with("`c` (up, line 3): COMMIT"),
+        "{warnings:?}"
+    );
+}
+
 /// An error and everything that caused it, one line each.
 fn chain(error: &Error) -> String {
     let mut text = error.to_string();
@@ -2247,6 +2263,7 @@ macro_rules! suite {
             case!(an_uncertain_failure_claims_nothing);
             case!(a_named_database_can_be_adopted_in_production);
             case!(an_empty_database_is_not_adopted);
+            case!(transaction_control_in_a_file_is_warned_about);
             case!(a_failed_resume_can_be_resumed);
             case!(a_fresh_killed_anywhere_never_disagrees);
             case!(a_fresh_stopped_anywhere_never_disagrees);

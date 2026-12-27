@@ -25,6 +25,7 @@ pub trait DynDriver: Send + Sync {
     fn reset_atomic(&self) -> bool;
     fn fails_cleanly(&self, operation: &Operation, statement: &str) -> bool;
     fn outside_only(&self, operation: &Operation) -> Vec<(usize, String)>;
+    fn transaction_control(&self, operation: &Operation) -> Vec<(usize, String)>;
     fn read_missing<'a>(&'a self, operations: &'a [Operation]) -> Boxed<'a, Vec<String>>;
     fn read_leftovers<'a>(
         &'a self,
@@ -95,6 +96,9 @@ where
     }
     fn fails_cleanly(&self, operation: &Operation, statement: &str) -> bool {
         Driver::fails_cleanly(self, operation, statement)
+    }
+    fn transaction_control(&self, operation: &Operation) -> Vec<(usize, String)> {
+        Driver::transaction_control(self, operation)
     }
     fn outside_only(&self, operation: &Operation) -> Vec<(usize, String)> {
         Driver::outside_only(self, operation)

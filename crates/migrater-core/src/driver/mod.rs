@@ -76,6 +76,13 @@ pub trait Driver: Send + Sync {
         Vec::new()
     }
 
+    /// The statements of an operation that begin or end a transaction, each
+    /// with its line in the text. Reads nothing.
+    fn transaction_control(&self, operation: &Operation) -> Vec<(usize, String)> {
+        let _ = operation;
+        Vec::new()
+    }
+
     /// Whether a statement of this operation that fails outside a
     /// transaction has changed nothing for certain.
     fn fails_cleanly(&self, operation: &Operation, statement: &str) -> bool {

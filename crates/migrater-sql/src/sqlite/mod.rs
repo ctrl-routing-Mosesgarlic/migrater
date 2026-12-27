@@ -154,6 +154,10 @@ impl Driver for Sqlite {
         }
     }
 
+    fn transaction_control(&self, operation: &Operation) -> Vec<(usize, String)> {
+        crate::outside::transaction_control(operation, Backend::Sqlite)
+    }
+
     fn outside_only(&self, operation: &Operation) -> Vec<(usize, String)> {
         crate::outside::outside_only(operation, Backend::Sqlite)
     }

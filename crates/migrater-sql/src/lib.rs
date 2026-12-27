@@ -5,7 +5,7 @@ pub mod bookkeeping;
 mod common;
 #[cfg(any(feature = "postgres", feature = "mysql", feature = "sqlite"))]
 mod leftovers;
-#[cfg(any(feature = "postgres", feature = "sqlite"))]
+#[cfg(any(feature = "postgres", feature = "mysql", feature = "sqlite"))]
 mod outside;
 mod render;
 #[cfg(any(feature = "postgres", feature = "mysql", feature = "sqlite"))]

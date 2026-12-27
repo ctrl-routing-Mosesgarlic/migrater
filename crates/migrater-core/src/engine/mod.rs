@@ -272,8 +272,9 @@ pub async fn validate(
     })
 }
 
-/// What would fail when it runs, although the files are valid: statements
-/// that cannot run in the transaction their migration gets. Reads only the
+/// What would fail or go wrong when it runs, although the files are valid:
+/// statements that cannot run in the transaction their migration gets, and
+/// statements that begin or end one. Reads only the
 /// registry.
 pub fn warnings(registry: &Registry, driver: &dyn DynDriver) -> Result<Vec<String>> {
     let mut found = Vec::new();
@@ -283,7 +284,24 @@ pub fn warnings(registry: &Registry, driver: &dyn DynDriver) -> Result<Vec<Strin
                 || operations.iter().any(|operation| {
                     driver.capability(operation) == crate::Capability::OutsideTransaction
                 });
-            if outside || migration.meta.draft {
+            if migration.meta.draft {
+                continue;
+            }
+            for (line, statement) in operations
+                .iter()
+                .flat_map(|operation| driver.transaction_control(operation))
+            {
+                let why = if outside {
+                    "Migrater runs and records every statement here by itself, so a transaction around several does not hold"
+                } else {
+                    "Migrater already runs this migration in a transaction, and a file that ends it can be left half done"
+                };
+                found.push(format!(
+                    "`{}` ({side}, line {line}): {statement} should not be here. {why}; remove it",
+                    migration.meta.name
+                ));
+            }
+            if outside {
                 continue;
             }
             for operation in operations {

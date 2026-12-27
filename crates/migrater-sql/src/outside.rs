@@ -8,6 +8,19 @@ use crate::words::words;
 /// Each such statement of a raw operation: its line in the text, and what it
 /// is.
 pub(crate) fn outside_only(operation: &Operation, backend: Backend) -> Vec<(usize, String)> {
+    find(operation, backend, refused)
+}
+
+/// Each statement of a raw operation that begins or ends a transaction.
+pub(crate) fn transaction_control(operation: &Operation, backend: Backend) -> Vec<(usize, String)> {
+    find(operation, backend, control)
+}
+
+fn find(
+    operation: &Operation,
+    backend: Backend,
+    kind: fn(&[&str], Backend) -> Option<&'static str>,
+) -> Vec<(usize, String)> {
     let Operation::RawSql(raw) = operation else {
         return Vec::new();
     };
@@ -26,7 +39,7 @@ pub(crate) fn outside_only(operation: &Operation, backend: Backend) -> Vec<(usiz
             .map(|word| word.to_ascii_uppercase())
             .collect();
         let first: Vec<&str> = first.iter().map(String::as_str).collect();
-        if let Some(what) = refused(&first, backend) {
+        if let Some(what) = kind(&first, backend) {
             // Comments above a statement belong to it, but not to its line.
             let comments = statement
                 .lines()
@@ -37,6 +50,21 @@ pub(crate) fn outside_only(operation: &Operation, backend: Backend) -> Vec<(usiz
         }
     }
     found
+}
+
+fn control(first: &[&str], _: Backend) -> Option<&'static str> {
+    match first {
+        // A savepoint stays inside the transaction.
+        ["ROLLBACK", rest @ ..] if rest.contains(&"TO") => None,
+        ["BEGIN", ..] => Some("BEGIN"),
+        ["START", "TRANSACTION", ..] => Some("START TRANSACTION"),
+        ["COMMIT", ..] => Some("COMMIT"),
+        ["END"] | ["END", "TRANSACTION" | "WORK" | "AND", ..] => Some("END"),
+        ["ROLLBACK", ..] => Some("ROLLBACK"),
+        ["ABORT", ..] => Some("ABORT"),
+        ["PREPARE", "TRANSACTION", ..] => Some("PREPARE TRANSACTION"),
+        _ => None,
+    }
 }
 
 fn refused(first: &[&str], backend: Backend) -> Option<&'static str> {
@@ -64,6 +92,20 @@ fn refused(first: &[&str], backend: Backend) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_what_controls_a_transaction() {
+        let sql = "BEGIN;\nSAVEPOINT s;\nROLLBACK TO SAVEPOINT s;\nCREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$\nBEGIN\n  COMMIT;\nEND $$;\nSELECT 'COMMIT;';\ncommit work;";
+        assert_eq!(
+            transaction_control(&Operation::raw_sql(sql), Backend::Postgres),
+            [(1, "BEGIN".to_owned()), (9, "COMMIT".to_owned())]
+        );
+        let trigger = "CREATE TRIGGER t AFTER INSERT ON a BEGIN\n  SELECT 1;\nEND;\nEND;";
+        assert_eq!(
+            transaction_control(&Operation::raw_sql(trigger), Backend::Sqlite),
+            [(4, "END".to_owned())]
+        );
+    }
 
     #[test]
     fn finds_the_statement_and_its_line() {
