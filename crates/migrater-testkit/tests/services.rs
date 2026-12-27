@@ -1583,6 +1583,10 @@ async fn a_database_of_0_1_1_keeps_working(fixture: Fixture) {
     keeps_working(fixture, "v0.1.1").await;
 }
 
+async fn a_database_of_0_1_2_keeps_working(fixture: Fixture) {
+    keeps_working(fixture, "v0.1.2").await;
+}
+
 async fn keeps_working(fixture: Fixture, version: &str) {
     let fixture = Fixture {
         project: "upgrade".to_owned(),
@@ -2400,6 +2404,7 @@ macro_rules! suite {
             case!(a_statement_that_needs_no_transaction_is_warned_about);
             case!(a_database_of_0_1_0_keeps_working);
             case!(a_database_of_0_1_1_keeps_working);
+            case!(a_database_of_0_1_2_keeps_working);
             case!(a_file_that_ends_its_transaction_is_told_so);
             case!(an_uncertain_failure_claims_nothing);
             case!(a_named_database_can_be_adopted_in_production);
