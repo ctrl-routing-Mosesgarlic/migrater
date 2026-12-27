@@ -55,6 +55,8 @@ The [ordered checklist](../MIGRATER_IMPLEMENTATION_GUIDE.md#15-ordered-build-che
 ## 0.1.2, 2026-12-27
 
 - otc-comms tried 0.1.1 and found five new faults, and one that was only partly fixed. All six are fixed: [faults found in 0.1.1](faults-0.1.1.md). New rules: ADR 0026 (`baseline` in production) and ADR 0027 (the reason in the JSON report).
+- Full gate @ c4aea68, on a clean `git clone`: nextest 356/356 and nothing skipped, and every other step.
+- The service suites also passed on PostgreSQL 15.19, 16.15, 18.6 and 19rc1 and on MySQL 9.7.2.
 - 0.1.2 is not pushed or tagged. It waits for the owner's go-ahead.
 
 ## 0.1.1, 2026-12-26
