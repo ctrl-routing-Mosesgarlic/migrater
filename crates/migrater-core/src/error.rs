@@ -99,16 +99,14 @@ pub enum Error {
     Discovery(String),
     #[error(transparent)]
     Schema(#[from] migrater_schema::SchemaError),
-    #[error("`{migration}` failed at operation {operation}")]
+    #[error("`{migration}` failed: {}", reason(.source.as_ref()))]
     Operation {
         migration: String,
         operation: usize,
         #[source]
         source: DriverError,
     },
-    #[error(
-        "`{migration}` failed at statement {step}; earlier statements stay applied and are journaled"
-    )]
+    #[error("`{migration}` failed: {}{}", reason(.source.as_ref()), earlier(*.step))]
     StepFailed {
         migration: String,
         step: u32,
@@ -126,7 +124,7 @@ pub enum Error {
     },
     #[error("an earlier run stopped part-way through {}; run `cargo db recover` before anything else", .0.join(", "))]
     RecoveryRequired(Vec<String>),
-    #[error("applied {} before the failure", .completed.join(", "))]
+    #[error("{source}. Kept from this run: {}", .completed.join(", "))]
     Partial {
         completed: Vec<String>,
         #[source]
@@ -138,7 +136,7 @@ pub enum Error {
     Cancelled,
     /// A statement outside a transaction failed and left something behind,
     /// or may have.
-    #[error("`{migration}` failed at statement {step} and {left}")]
+    #[error("`{migration}` failed: {}. It {left}{}", reason(.source.as_ref()), earlier(*.step))]
     StepLeft {
         migration: String,
         step: u32,
@@ -147,7 +145,7 @@ pub enum Error {
         source: DriverError,
     },
     /// A migration ended the transaction it ran in and then failed.
-    #[error("`{migration}` failed after it had ended its own transaction, so part of it is kept")]
+    #[error("`{migration}` failed: {}. It had ended its own transaction, so part of it is kept", reason(.source.as_ref()))]
     TransactionEnded {
         migration: String,
         #[source]
@@ -170,14 +168,22 @@ pub enum Error {
     Leftovers(Vec<String>),
     #[error("{0}")]
     Seed(String),
-    #[error("seeder `{seeder}` failed and was rolled back; seeders before it are kept")]
+    #[error("seeder `{seeder}` failed: {}. It was rolled back; seeders before it are kept", reason(.source.as_ref()))]
     SeedFailed {
         seeder: String,
         #[source]
         source: DriverError,
     },
-    #[error("database error")]
+    #[error("database error: {}", reason(.0.as_ref()))]
     Driver(#[source] DriverError),
+}
+
+/// The statements of a journaled migration that stay when a later one fails.
+fn earlier(step: u32) -> String {
+    match step.saturating_sub(1) {
+        0 => String::new(),
+        kept => format!("; {kept} earlier statement(s) of it are kept"),
+    }
 }
 
 /// The first names of a list that may be long.

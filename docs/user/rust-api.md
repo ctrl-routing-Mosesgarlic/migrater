@@ -47,6 +47,12 @@ Types: `BigInt`, `Integer`, `Decimal(precision, scale)`, `String`, `String(n)`, 
 
 `register_migrations![A, B, C]` builds a `Registry`; order does not matter.
 
+## Errors
+
+Log an error with `{error}`: it names the migration that failed and the database's reason, then what is kept. `error.explain()` gives the same with advice, one line for each point. The causes behind `std::error::Error::source` stay available for code, but they repeat the reason, so do not print them as well.
+
+`error.kind()` tells the kinds of failure apart, and `error.failure()` gives the migration, the line and the reason as fields.
+
 ## Embedding
 
 An application can apply its migrations when it starts. Choose where they come from:

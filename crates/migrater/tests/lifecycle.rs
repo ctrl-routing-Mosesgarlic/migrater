@@ -182,7 +182,8 @@ async fn failure_leaves_nothing_behind() {
     )
     .await
     .unwrap_err();
-    assert_eq!(error.to_string(), "`broken` failed at operation 2");
+    let text = error.to_string();
+    assert!(text.starts_with("`broken` failed: "), "{text}");
     assert!(tables(&path).await.is_empty());
 }
 

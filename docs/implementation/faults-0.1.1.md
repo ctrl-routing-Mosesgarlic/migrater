@@ -9,7 +9,7 @@ To be fixed in 0.1.2. Part of the [ledger](ledger.md). Reported by otc-comms on 
 | M14, an empty database adopted | fixed | Objects that raw SQL creates are looked up, and missing ones refuse, also with `--accept-unverified`. What a later statement drops, renames or moves is not expected. Test: `services::*::an_empty_database_is_not_adopted` |
 | M15, no reason in JSON | open | An `error` object in the report |
 | M16, `COMMIT` in a file | fixed | `migrate:validate` warns about every statement that begins or ends a transaction, on every SQL database. Test: `services::*::transaction_control_in_a_file_is_warned_about` |
-| M6, the library's text | open | The error's own text starts with the failure and its reason |
+| M6, the library's text | fixed | The error's own text starts with the failure and its reason, and ends with what is kept. Test: `services::*::the_text_of_a_failure_starts_with_the_reason` |
 
 Found on the way, and fixed with M12:
 

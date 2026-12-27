@@ -1886,6 +1886,29 @@ async fn transaction_control_in_a_file_is_warned_about(fixture: Fixture) {
     );
 }
 
+// M6: the error's own text, as a program logs it, starts with the migration
+// that failed and the reason, not with what succeeded.
+async fn the_text_of_a_failure_starts_with_the_reason(fixture: Fixture) {
+    let error = migrate(
+        &fixture,
+        vec![
+            create(&fixture, 20_260_101_000_001, "users"),
+            broken(&fixture, 20_260_101_000_002),
+        ],
+    )
+    .await
+    .unwrap_err();
+    let text = error.to_string();
+    assert!(text.starts_with("`broken` failed: "), "{text}");
+    // SQLite runs all pending migrations in one transaction: none is kept.
+    let kept = matches!(error, Error::Partial { .. });
+    assert_eq!(kept, fixture.backend != Backend::Sqlite, "{text}");
+    assert_eq!(text.ends_with("Kept from this run: users"), kept, "{text}");
+    let reason = error.explain()[0].clone();
+    assert!(text.starts_with(&reason), "{text} / {reason}");
+    assert_eq!(text.matches(&reason).count(), 1, "said once: {text}");
+}
+
 /// An error and everything that caused it, one line each.
 fn chain(error: &Error) -> String {
     let mut text = error.to_string();
@@ -1922,8 +1945,10 @@ async fn a_database_error_names_the_line_of_the_file(fixture: Fixture) {
         if fixture.backend == Backend::Sqlite {
             assert!(!text.contains("at line"), "{text}");
         } else {
-            assert!(text.contains("at line 7"), "{text}");
-            assert_eq!(text.matches("at line").count(), 1, "{text}");
+            // No other line anywhere, and said once in the error's own text.
+            let lines = text.matches("at line").count();
+            assert_eq!(text.matches("at line 7").count(), lines, "{text}");
+            assert_eq!(error.to_string().matches("at line 7").count(), 1, "{text}");
         }
     }
     // Nothing in the file to point at.
@@ -2264,6 +2289,7 @@ macro_rules! suite {
             case!(a_named_database_can_be_adopted_in_production);
             case!(an_empty_database_is_not_adopted);
             case!(transaction_control_in_a_file_is_warned_about);
+            case!(the_text_of_a_failure_starts_with_the_reason);
             case!(a_failed_resume_can_be_resumed);
             case!(a_fresh_killed_anywhere_never_disagrees);
             case!(a_fresh_stopped_anywhere_never_disagrees);
