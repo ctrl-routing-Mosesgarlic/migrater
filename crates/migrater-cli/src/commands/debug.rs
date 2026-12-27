@@ -92,6 +92,7 @@ pub async fn run(context: &Context<'_>) -> Result<Outcome> {
                 name: row.name.clone(),
                 state: row.state.as_str(),
                 duration_ms: None,
+                stopped: None,
             })
             .collect(),
         ..Outcome::default()

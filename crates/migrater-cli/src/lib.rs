@@ -97,9 +97,13 @@ async fn dispatch(context: &Context<'_>, command: &Command) -> migrater::Result<
                 .duration_ms
                 .map_or_else(String::new, |ms| format!(" ({ms} ms)"));
             context.printer.say(&format!(
-                "  {} {}{duration}",
+                "  {} {}{duration}{}",
                 context.printer.state(step.state),
-                step.name
+                step.name,
+                step.stopped
+                    .map_or_else(String::new, |(statement, kept)| format!(
+                        "  (at statement {statement}; {kept} before it kept)"
+                    ))
             ));
         }
         for note in outcome.notes.iter().filter(|_| succeeded) {

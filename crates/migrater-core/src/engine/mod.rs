@@ -15,10 +15,10 @@ use execute::{Executor, Work};
 pub use recover::{RecoverAction, Resolved, recover, recover_named};
 pub use seed::{SeedOptions, SeedReport, preview as seed_preview, seed};
 
-use crate::plan::{self, Plan, StatusRow};
+use crate::plan::{self, Plan, StatusRow, Stopped};
 use crate::registry::Compiled;
 use crate::report::{StepReport, StepState};
-use crate::{DynDriver, Error, ExecutionReport, Registry, Result, RunContext, Snapshot};
+use crate::{Direction, DynDriver, Error, ExecutionReport, Registry, Result, RunContext, Snapshot};
 
 /// State fields are private, so only a transition below can produce a state.
 pub struct Unvalidated {
@@ -280,10 +280,7 @@ pub fn warnings(registry: &Registry, driver: &dyn DynDriver) -> Result<Vec<Strin
     let mut found = Vec::new();
     for migration in plan::select(registry.compile()?, Some(driver.backend())) {
         for (side, operations) in [("up", &migration.up), ("down", &migration.down)] {
-            let outside = migration.meta.transaction == crate::TransactionMode::Disabled
-                || operations.iter().any(|operation| {
-                    driver.capability(operation) == crate::Capability::OutsideTransaction
-                });
+            let outside = by_statement(driver, migration.meta.transaction, operations);
             if migration.meta.draft {
                 continue;
             }
@@ -320,8 +317,48 @@ pub fn warnings(registry: &Registry, driver: &dyn DynDriver) -> Result<Vec<Strin
 /// Every migration and history row, drafts included, with all drift
 /// reported at once. Reads only through `read_snapshot` (D1).
 pub async fn status(registry: &Registry, driver: &dyn DynDriver) -> Result<Vec<StatusRow>> {
+    let rows = status_with_steps(registry, driver).await?;
+    Ok(rows.into_iter().map(|(row, _)| row).collect())
+}
+
+/// Like [`status`], and for a migration that stopped part-way, where. There
+/// is no answer for one that runs in a transaction: Migrater sends it whole.
+pub async fn status_with_steps(
+    registry: &Registry,
+    driver: &dyn DynDriver,
+) -> Result<Vec<(StatusRow, Option<Stopped>)>> {
     let compiled = plan::select(registry.compile()?, Some(driver.backend()));
     plan::graph_identities(&compiled)?;
     let snapshot = driver.read_snapshot().await.map_err(Error::Driver)?;
-    Ok(plan::status(&compiled, &snapshot))
+    let rows = plan::status(&compiled, &snapshot);
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            let stopped = Stopped::find(&snapshot, row.version).filter(|stopped| {
+                compiled
+                    .iter()
+                    .find(|m| m.meta.version == row.version)
+                    .is_some_and(|m| {
+                        let operations = match stopped.direction {
+                            Direction::Down => &m.down,
+                            _ => &m.up,
+                        };
+                        by_statement(driver, m.meta.transaction, operations)
+                    })
+            });
+            (row, stopped)
+        })
+        .collect())
+}
+
+/// Whether these operations run outside a transaction, one at a time.
+fn by_statement(
+    driver: &dyn DynDriver,
+    transaction: crate::TransactionMode,
+    operations: &[migrater_schema::Operation],
+) -> bool {
+    transaction == crate::TransactionMode::Disabled
+        || operations
+            .iter()
+            .any(|operation| driver.capability(operation) == crate::Capability::OutsideTransaction)
 }

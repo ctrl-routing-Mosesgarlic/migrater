@@ -212,6 +212,7 @@ fn lines(steps: &[crate::StepReport]) -> Vec<Line> {
             name: step.name.clone(),
             state: step.state.as_str(),
             duration_ms: step.duration_ms,
+            stopped: None,
         })
         .collect()
 }
@@ -258,6 +259,7 @@ async fn run(invocation: &Invocation, native: Registry) -> Result<Done> {
                         name: name.clone(),
                         state: "draft",
                         duration_ms: None,
+                        stopped: None,
                     })
                     .collect(),
             );
@@ -270,6 +272,7 @@ async fn run(invocation: &Invocation, native: Registry) -> Result<Done> {
                     name: row.name.clone(),
                     state: row.state.as_str(),
                     duration_ms: None,
+                    stopped: None,
                 });
             }
             if !validation.drift.is_empty() {
@@ -278,13 +281,14 @@ async fn run(invocation: &Invocation, native: Registry) -> Result<Done> {
             Ok(result)
         }
         "migrate:status" | "debug-migrations" => {
-            let rows = database.status(&registry).await?;
+            let rows = database.status_with_steps(&registry).await?;
             Ok(done(
                 rows.iter()
-                    .map(|row| Line {
+                    .map(|(row, stopped)| Line {
                         name: row.name.clone(),
                         state: row.state.as_str(),
                         duration_ms: None,
+                        stopped: stopped.map(|at| (at.statement, at.kept)),
                     })
                     .collect(),
             ))
@@ -322,6 +326,7 @@ async fn run(invocation: &Invocation, native: Registry) -> Result<Done> {
                         name,
                         state: "applied",
                         duration_ms: None,
+                        stopped: None,
                     }));
             }
             Ok(result)
@@ -329,10 +334,10 @@ async fn run(invocation: &Invocation, native: Registry) -> Result<Done> {
         "recover" => {
             let Some(action) = invocation.recover else {
                 let open: Vec<Line> = database
-                    .status(&registry)
+                    .status_with_steps(&registry)
                     .await?
                     .into_iter()
-                    .filter(|row| {
+                    .filter(|(row, _)| {
                         matches!(
                             row.state,
                             MigrationState::Interrupted
@@ -340,10 +345,11 @@ async fn run(invocation: &Invocation, native: Registry) -> Result<Done> {
                                 | MigrationState::Ambiguous
                         )
                     })
-                    .map(|row| Line {
+                    .map(|(row, stopped)| Line {
                         name: row.name,
                         state: row.state.as_str(),
                         duration_ms: None,
+                        stopped: stopped.map(|at| (at.statement, at.kept)),
                     })
                     .collect();
                 let mut result = done(open);
@@ -352,6 +358,7 @@ async fn run(invocation: &Invocation, native: Registry) -> Result<Done> {
                         name: "migrate:fresh".to_owned(),
                         state: MigrationState::Interrupted.as_str(),
                         duration_ms: None,
+                        stopped: None,
                     });
                 }
                 if !result.steps.is_empty() {
@@ -392,6 +399,7 @@ async fn run(invocation: &Invocation, native: Registry) -> Result<Done> {
                         name,
                         state: "applied",
                         duration_ms: None,
+                        stopped: None,
                     })
                     .collect(),
             ))
@@ -412,6 +420,7 @@ async fn run(invocation: &Invocation, native: Registry) -> Result<Done> {
                         name,
                         state: "applied",
                         duration_ms: None,
+                        stopped: None,
                     })
                     .collect(),
             );

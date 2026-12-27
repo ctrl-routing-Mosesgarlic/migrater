@@ -1,10 +1,10 @@
 //! Human renderings shared by several commands.
-use migrater::{InspectedObject, SchemaSnapshot, StatusRow};
+use migrater::{InspectedObject, SchemaSnapshot, StatusRow, Stopped};
 use serde_json::{Value, json};
 
 use super::Printer;
 
-pub fn status(printer: &Printer, rows: &[StatusRow]) {
+pub fn status(printer: &Printer, rows: &[(StatusRow, Option<Stopped>)]) {
     if rows.is_empty() {
         printer.say("No migrations found.");
         return;
@@ -13,7 +13,7 @@ pub fn status(printer: &Printer, rows: &[StatusRow]) {
         "{:<13} {:>5}  {:<14}  {}",
         "State", "Batch", "Version", "Name"
     ));
-    for row in rows {
+    for (row, stopped) in rows {
         let state = row.state.as_str();
         let padded = format!("{state:<13}");
         let shown = padded.replacen(state, &printer.state(state), 1);
@@ -23,8 +23,10 @@ pub fn status(printer: &Printer, rows: &[StatusRow]) {
             .as_deref()
             .map_or_else(String::new, |at| format!("  (applied {at})"));
         printer.say(&format!(
-            "{shown} {batch:>5}  {}  {}{applied}",
-            row.version, row.name
+            "{shown} {batch:>5}  {}  {}{applied}{}",
+            row.version,
+            row.name,
+            stopped.map_or_else(String::new, |at| format!("  ({at})"))
         ));
     }
 }

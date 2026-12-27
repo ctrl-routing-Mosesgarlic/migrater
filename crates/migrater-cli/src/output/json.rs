@@ -28,6 +28,10 @@ pub fn document(command: &str, outcome: &Outcome) -> Value {
             if let Some(ms) = line.duration_ms {
                 step.insert("duration_ms".into(), json!(ms));
             }
+            if let Some((statement, kept)) = line.stopped {
+                step.insert("statement".into(), json!(statement));
+                step.insert("kept".into(), json!(kept));
+            }
             Value::Object(step)
         })
         .collect();

@@ -5,7 +5,7 @@ Part of the [ledger](ledger.md). M17 to M19 were reported by the school system o
 | # | State | What it does now |
 |---|---|---|
 | M17, `migrate` before `baseline` | fixed | `baseline` no longer counts a first statement that failed. A step that may have left partial work still blocks, now with exit 5, the step's name and `recover` as the way out. Tests: `services::*::a_failed_first_migrate_does_not_block_a_baseline`, `a_half_finished_step_still_blocks_a_baseline` |
-| M18, `migrate:status` says only "failed" | open | |
+| M18, `migrate:status` says only "failed" | fixed | `migrate:status` and `recover` name the statement and how many before it are kept, also in JSON (`statement`, `kept`) and from a project's own runner. The library has `Database::status_with_steps`. ADR 0028. Tests: `services::*::the_status_says_where_a_migration_stopped`, `cli::a_stopped_migration_shows_its_statement` |
 | M19, `preserve_order` in the user's program | open | |
 
 Each was repeated with the released 0.1.2 before it was changed. Where each fault was:

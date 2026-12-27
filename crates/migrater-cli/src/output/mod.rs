@@ -11,6 +11,8 @@ pub struct Line {
     pub name: String,
     pub state: &'static str,
     pub duration_ms: Option<u64>,
+    /// The statement it stopped at, and how many before it are kept.
+    pub stopped: Option<(u32, u32)>,
 }
 
 /// What a command produced, for the exit code and the JSON report.

@@ -67,6 +67,7 @@ pub fn lines(steps: &[StepReport]) -> Vec<Line> {
             name: step.name.clone(),
             state: step.state.as_str(),
             duration_ms: step.duration_ms,
+            stopped: None,
         })
         .collect()
 }

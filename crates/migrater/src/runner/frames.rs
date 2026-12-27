@@ -10,6 +10,8 @@ pub struct Line {
     pub name: String,
     pub state: &'static str,
     pub duration_ms: Option<u64>,
+    /// The statement it stopped at, and how many before it are kept.
+    pub stopped: Option<(u32, u32)>,
 }
 
 /// A report v1 document (`contracts/report.v1.schema.json`).
@@ -41,6 +43,10 @@ pub fn report(
                     line.insert("state".into(), json!(step.state));
                     if let Some(ms) = step.duration_ms {
                         line.insert("duration_ms".into(), json!(ms));
+                    }
+                    if let Some((statement, kept)) = step.stopped {
+                        line.insert("statement".into(), json!(statement));
+                        line.insert("kept".into(), json!(kept));
                     }
                     Value::Object(line)
                 })

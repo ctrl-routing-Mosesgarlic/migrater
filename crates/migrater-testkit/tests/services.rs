@@ -1991,6 +1991,39 @@ async fn a_half_finished_step_still_blocks_a_baseline(fixture: Fixture) {
     assert_eq!(fixture.history().await, 1);
 }
 
+// M18: the status says at which statement a migration stopped, and how many
+// before it are kept; but not for a file that runs whole.
+async fn the_status_says_where_a_migration_stopped(fixture: Fixture) {
+    fixture.unmanaged("users").await;
+    let all = registry(vec![stops_at(&fixture, 2)]);
+    let database = fixture.database().await;
+    database.migrate(&all).await.unwrap_err();
+    let rows = database.status_with_steps(&all).await.unwrap();
+    assert_eq!(rows[0].0.state, MigrationState::Failed);
+    let stopped = rows[0].1.unwrap();
+    assert_eq!((stopped.statement, stopped.kept), (2, 1));
+    assert!(stopped.failed);
+    assert_eq!(
+        stopped.to_string(),
+        "statement 2 failed; 1 statement before it is kept"
+    );
+    if !matches!(fixture.backend, Backend::Postgres | Backend::Sqlite) {
+        return;
+    }
+    let fixture = fixture.another().await;
+    let all = registry(vec![sql_file(
+        20_260_101_000_001,
+        "c",
+        "CREATE TABLE q1 (a INT);\nCOMMIT;\nSELECT * FROM nowhere;",
+        "SELECT 1;",
+    )]);
+    let database = fixture.database().await;
+    database.migrate(&all).await.unwrap_err();
+    let rows = database.status_with_steps(&all).await.unwrap();
+    assert_eq!(rows[0].0.state, MigrationState::Interrupted);
+    assert_eq!(rows[0].1, None, "nobody knows the statement");
+}
+
 /// An error and everything that caused it, one line each.
 fn chain(error: &Error) -> String {
     let mut text = error.to_string();
@@ -2375,6 +2408,7 @@ macro_rules! suite {
             case!(the_text_of_a_failure_starts_with_the_reason);
             case!(a_failed_first_migrate_does_not_block_a_baseline);
             case!(a_half_finished_step_still_blocks_a_baseline);
+            case!(the_status_says_where_a_migration_stopped);
             case!(a_failed_resume_can_be_resumed);
             case!(a_fresh_killed_anywhere_never_disagrees);
             case!(a_fresh_stopped_anywhere_never_disagrees);

@@ -8,7 +8,7 @@ Every command is `cargo db <command>`. Global flags: `--config PATH`, `--connect
 | `make:migration <name> [--format toml\|sql]` | files | exclusive create | A draft with a unique UTC version, bumped a second on collision |
 | `make:seeder <name> [--format toml\|sql]` | files | exclusive create | A draft seeder |
 | `migrate:validate [--offline]` | nothing | read-only | Registry, graph, capabilities and, with a connection, history drift. Drafts are warnings, and so are statements that would fail in the transaction they get, such as `CREATE INDEX CONCURRENTLY` or `VACUUM`, and a `BEGIN`, `COMMIT` or `ROLLBACK` in a file |
-| `migrate:status` | nothing | read-only | Every migration: pending, applied (batch, time), changed, missing, interrupted, failed, ambiguous, out of order, draft |
+| `migrate:status` | nothing | read-only | Every migration: pending, applied (batch, time), changed, missing, interrupted, failed, ambiguous, out of order, draft. For one that stopped part-way outside a transaction, also the statement and how many before it are kept (in JSON `statement` and `kept`) |
 | `migrate [--dry-run] [--seed] [--allow-out-of-order]` | yes | lock | Applies pending migrations as one batch |
 | `migrate:rollback [--steps N] [--dry-run] --confirm` | yes | destructive | Undoes the last N batches (default 1) in recorded order |
 | `migrate:refresh [--seed] [--dry-run] --confirm` | yes | destructive | Every batch down, then everything up as batch 1 |

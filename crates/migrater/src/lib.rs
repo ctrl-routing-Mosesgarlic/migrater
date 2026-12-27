@@ -37,9 +37,9 @@ pub use migrater_core::{
     MigrationObserver, MigrationState, Migrator, Name, NoopObserver, Plan, Planned, ReadRefused,
     RecoverAction, RedactedTarget, Registry, Report, ResolvedConfig, Result, RunContext,
     SchemaSnapshot, Secret, SeedOptions, SeedReport, Seeder, Session, Snapshot, Source,
-    StatementError, StatusRow, Step, StepReport, StepState, TracingObserver, TransactionMode, Tx,
-    Unvalidated, Validated, Version, decode_source, discover_seeders, parse_seeder, parse_sql_pair,
-    parse_toml, seed_preview as seed_dry_run, validate,
+    StatementError, StatusRow, Step, StepReport, StepState, Stopped, TracingObserver,
+    TransactionMode, Tx, Unvalidated, Validated, Version, decode_source, discover_seeders,
+    parse_seeder, parse_sql_pair, parse_toml, seed_preview as seed_dry_run, validate,
 };
 pub use migrater_schema::{
     AlterTableBuilder, Backend, ColumnType, DefaultValue, Document, ForeignKeyAction, Operation,

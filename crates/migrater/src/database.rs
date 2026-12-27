@@ -147,6 +147,15 @@ impl Database {
         migrater_core::status(registry, self.driver()?.as_ref()).await
     }
 
+    /// Like [`Database::status`], and for a migration that stopped part-way,
+    /// at which statement and how many before it are kept.
+    pub async fn status_with_steps(
+        &self,
+        registry: &Registry,
+    ) -> Result<Vec<(StatusRow, Option<migrater_core::Stopped>)>> {
+        migrater_core::status_with_steps(registry, self.driver()?.as_ref()).await
+    }
+
     /// Whether a `migrate:fresh` stopped part-way and must be finished with
     /// [`RecoverAction::Resume`].
     pub async fn interrupted_fresh(&self) -> Result<bool> {

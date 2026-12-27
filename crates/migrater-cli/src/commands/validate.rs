@@ -27,6 +27,7 @@ pub async fn run(context: &Context<'_>, offline: bool) -> Result<Outcome> {
             name: draft.clone(),
             state: "draft",
             duration_ms: None,
+            stopped: None,
         });
     }
     for warning in database.warnings(&registry)? {
@@ -44,6 +45,7 @@ pub async fn run(context: &Context<'_>, offline: bool) -> Result<Outcome> {
             name: row.name.clone(),
             state: row.state.as_str(),
             duration_ms: None,
+            stopped: None,
         });
     }
     if validation.drift.is_empty() {

@@ -8,7 +8,7 @@ If a run stops between the two (a crash, a killed process, a lost connection), t
 error: an earlier run stopped part-way through add_phone (up statement 2); run `cargo db recover` before anything else
 ```
 
-`cargo db recover` lists the interrupted steps and the three choices. Look at the database first (`cargo db schema:inspect`), then pick one:
+`cargo db recover` lists the interrupted steps, each with the statement it stopped at and how many before it are kept, and the three choices. Look at the database first (`cargo db schema:inspect`), then pick one:
 
 - `cargo db recover --resume` runs the step's remaining statements. It first checks the schema: if the interrupted statement's effect is fully present, it continues after it; if it is absent, it runs it again. If the schema cannot tell (raw SQL, a data update), it refuses and asks for one of the two marks.
 - `cargo db recover --mark-applied --confirm` records the migration as finished, after you completed it by hand.

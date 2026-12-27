@@ -44,6 +44,7 @@ pub async fn run(
                 name,
                 state: "applied",
                 duration_ms: None,
+                stopped: None,
             })
             .collect(),
         ..Outcome::default()

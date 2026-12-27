@@ -35,6 +35,7 @@
       "properties": {
         "name": {"type": "string", "pattern": "^([a-z][a-z0-9_]{0,62}|migrate:fresh)$"},
         "state": {"enum": ["pending","applied","reverted","changed","missing","interrupted","out_of_order","failed","ambiguous","draft"]},
+        "statement": {"type": "integer", "minimum": 1}, "kept": {"type": "integer", "minimum": 0},
         "duration_ms": {"type": "integer","minimum": 0}
       }
     }}

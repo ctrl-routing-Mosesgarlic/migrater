@@ -31,7 +31,7 @@ pub use driver::{
 pub use engine::{
     Adopted, Migrator, Planned, RecoverAction, Resolved, SeedOptions, SeedReport, Unvalidated,
     Validated, Validation, adopt, adopt_database, baseline, recover, recover_named,
-    seed as run_seeders, seed_preview, status, validate, warnings,
+    seed as run_seeders, seed_preview, status, status_with_steps, validate, warnings,
 };
 pub use error::{
     ConfigurationError, ConnectionLost, DriverError, Error, Failure, FailureKind, LockBusy,
@@ -48,7 +48,7 @@ pub use migration::{
     TransactionMode,
 };
 pub use observe::{Event, MigrationObserver, NoopObserver, TracingObserver};
-pub use plan::{MigrationState, Plan, StatusRow, Step};
+pub use plan::{MigrationState, Plan, StatusRow, Step, Stopped};
 pub use registry::Registry;
 pub use report::{ExecutionReport, Report, StepReport, StepState};
 pub use secret::{RedactedTarget, Secret};

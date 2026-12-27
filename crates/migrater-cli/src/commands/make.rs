@@ -122,6 +122,7 @@ pub fn migration(context: &Context<'_>, raw: &str, format: Option<Format>) -> Re
             name: name.to_string(),
             state: "draft",
             duration_ms: None,
+            stopped: None,
         }],
         ..Outcome::default()
     })
@@ -150,6 +151,7 @@ pub fn seeder(context: &Context<'_>, raw: &str, format: Option<Format>) -> Resul
             name: name.to_string(),
             state: "draft",
             duration_ms: None,
+            stopped: None,
         }],
         ..Outcome::default()
     })

@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use crate::registry::Compiled;
-use crate::{Checksum, Snapshot, StepResult, Version};
+use crate::{Checksum, Direction, Snapshot, StepResult, Version};
 
 /// Where one migration stands, as `migrate:status` reports it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,6 +53,53 @@ pub struct StatusRow {
     pub state: MigrationState,
     pub batch: Option<i64>,
     pub applied_at: Option<String>,
+}
+
+/// Where a migration that runs statement by statement stopped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Stopped {
+    /// `Up`, or `Down` when it stopped on its way back.
+    pub direction: Direction,
+    /// The statement it stopped at, counted from 1.
+    pub statement: u32,
+    /// How many statements before it ran and are kept.
+    pub kept: u32,
+    /// Whether that statement failed. If not, its own outcome is unknown.
+    pub failed: bool,
+}
+
+impl Stopped {
+    /// The earliest unresolved step decides, as it does for `recover`.
+    pub(crate) fn find(snapshot: &Snapshot, version: Version) -> Option<Self> {
+        let open = snapshot
+            .blocking()
+            .find(|open| open.version == version.get())?;
+        Some(Self {
+            direction: open.direction,
+            statement: open.step,
+            kept: open.step.saturating_sub(1),
+            failed: open.result == Some(StepResult::Failed),
+        })
+    }
+}
+
+impl std::fmt::Display for Stopped {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.direction == Direction::Down {
+            f.write_str("going down, ")?;
+        }
+        if self.failed {
+            write!(f, "statement {} failed; ", self.statement)?;
+        } else {
+            write!(f, "stopped inside statement {}; ", self.statement)?;
+        }
+        match self.kept {
+            0 => f.write_str("none before it"),
+            1 => f.write_str("1 statement before it is kept"),
+            kept => write!(f, "{kept} statements before it are kept"),
+        }
+    }
 }
 
 /// Every migration and history row, with all drift reported at once.

@@ -6,7 +6,7 @@ mod rollback;
 
 use migrater_schema::Operation;
 
-pub use drift::{MigrationState, StatusRow, status};
+pub use drift::{MigrationState, StatusRow, Stopped, status};
 pub(crate) use forward::{check_open, pending};
 pub(crate) use graph::{identities as graph_identities, order, select};
 pub(crate) use rollback::rollback;

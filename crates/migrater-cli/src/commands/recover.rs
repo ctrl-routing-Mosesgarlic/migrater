@@ -23,10 +23,10 @@ pub async fn run(
     let printer = &context.printer;
     let Some(action) = action else {
         let open: Vec<_> = database
-            .status(&registry)
+            .status_with_steps(&registry)
             .await?
             .into_iter()
-            .filter(|row| {
+            .filter(|(row, _)| {
                 matches!(
                     row.state,
                     MigrationState::Interrupted
@@ -41,12 +41,13 @@ pub async fn run(
             printer.say("Nothing to recover.");
             return Ok(Outcome::default());
         }
-        for row in &open {
+        for (row, stopped) in &open {
             printer.say(&format!(
-                "{} {} is {}",
+                "{} {} is {}{}",
                 row.version,
                 row.name,
-                row.state.as_str()
+                row.state.as_str(),
+                stopped.map_or_else(String::new, |at| format!(": {at}"))
             ));
         }
         if reset {
@@ -58,6 +59,7 @@ pub async fn run(
                     name: "migrate:fresh".to_owned(),
                     state: MigrationState::Interrupted.as_str(),
                     duration_ms: None,
+                    stopped: None,
                 }],
                 ..Outcome::default()
             });
@@ -70,17 +72,18 @@ pub async fn run(
         if database.config().connection.environment == Environment::Production {
             printer.say(&format!(
                 "In production, name the migration you checked: --migration {}",
-                open[0].name
+                open[0].0.name
             ));
         }
         return Ok(Outcome {
             code: exit::RECOVERY_REQUIRED,
             steps: open
                 .iter()
-                .map(|row| Line {
+                .map(|(row, stopped)| Line {
                     name: row.name.clone(),
                     state: row.state.as_str(),
                     duration_ms: None,
+                    stopped: stopped.map(|at| (at.statement, at.kept)),
                 })
                 .collect(),
             ..Outcome::default()

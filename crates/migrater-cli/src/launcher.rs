@@ -23,6 +23,10 @@ pub fn guard() -> Result<()> {
     Ok(())
 }
 
+fn number(value: &Value) -> Option<u32> {
+    u32::try_from(value.as_u64()?).ok()
+}
+
 fn state(name: &str) -> &'static str {
     [
         "pending",
@@ -151,6 +155,7 @@ pub fn launch(config: &ResolvedConfig, command: &str, arguments: &[String]) -> R
                         name: step["name"].as_str().unwrap_or_default().to_owned(),
                         state: state(step["state"].as_str().unwrap_or_default()),
                         duration_ms: step["duration_ms"].as_u64(),
+                        stopped: number(&step["statement"]).zip(number(&step["kept"])),
                     })
                     .collect()
             })

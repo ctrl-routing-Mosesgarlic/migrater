@@ -32,6 +32,7 @@ pub async fn run(
                     name,
                     state: "pending",
                     duration_ms: None,
+                    stopped: None,
                 })
                 .collect(),
             ..Outcome::default()
@@ -68,6 +69,7 @@ pub async fn execute(
                 name: name.clone(),
                 state: "applied",
                 duration_ms: None,
+                stopped: None,
             })
             .collect(),
         notes: report

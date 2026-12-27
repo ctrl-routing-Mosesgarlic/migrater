@@ -33,7 +33,12 @@ fn copy(from: &Path, to: &Path) {
 /// A copy of a fixture project, as deep below the workspace as the
 /// original, so its path dependency on the facade still holds.
 fn project(name: &str) -> PathBuf {
-    let root = workspace().join("target/fixture-runs").join(name);
+    project_as(name, name)
+}
+
+/// The same under another name, for tests that run at the same time.
+fn project_as(name: &str, run: &str) -> PathBuf {
+    let root = workspace().join("target/fixture-runs").join(run);
     if root.exists() {
         std::fs::remove_dir_all(&root).unwrap();
     }
@@ -157,6 +162,32 @@ fn a_mixed_project_plans_rust_toml_and_sql_together() {
         &project("mixed"),
         &["create_users", "create_posts", "posts_title_idx"],
     );
+}
+
+// M18: the statement also comes through a project's own runner.
+#[test]
+fn a_runner_names_the_statement_that_failed() {
+    let dir = project_as("mixed", "half");
+    let files = dir.join("database/migrations");
+    std::fs::write(
+        files.join("20301231000100_half.up.sql"),
+        "-- migrater: transaction = \"disabled\"\nCREATE TABLE half (id INT);\nSELECT * FROM nowhere;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        files.join("20301231000100_half.down.sql"),
+        "DROP TABLE half;\n",
+    )
+    .unwrap();
+    let (code, _, stderr) = db(&dir, &["migrate"]);
+    assert_eq!(code, 1, "{stderr}");
+    for (command, expected) in [("migrate:status", 0), ("recover", 5)] {
+        let (code, json, stderr) = db(&dir, &[command]);
+        assert_eq!(code, expected, "{stderr}");
+        let steps = json["steps"].as_array().unwrap();
+        let half = steps.iter().find(|step| step["name"] == "half").unwrap();
+        assert_eq!((&half["statement"], &half["kept"]), (&2.into(), &1.into()));
+    }
 }
 
 #[test]

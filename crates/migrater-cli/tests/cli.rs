@@ -1067,3 +1067,36 @@ fn a_failure_in_json_gives_the_reason() {
     let refused = report(db(dir.path()).arg("migrate:fresh"), 6);
     assert_eq!(refused["error"]["kind"], "refused");
 }
+
+// M18: `migrate:status` and `recover` name the statement that failed and how
+// many before it are kept, for people and in JSON.
+#[test]
+fn a_stopped_migration_shows_its_statement() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("migrater.toml"),
+        "format = 1\nproject = \"p\"\ndefault_connection = \"main\"\n[connections.main]\nbackend = \"sqlite\"\npath = \"a.db\"\nenvironment = \"test\"\n",
+    )
+    .unwrap();
+    let files = dir.path().join("database/migrations");
+    std::fs::create_dir_all(&files).unwrap();
+    std::fs::write(files.join("20261227000100_c.down.sql"), "SELECT 1;").unwrap();
+    std::fs::write(
+        files.join("20261227000100_c.up.sql"),
+        "-- migrater: transaction = \"disabled\"\nCREATE TABLE a (id INT);\nCREATE TABLE b (id INT);\nSELECT * FROM nowhere;\n",
+    )
+    .unwrap();
+    db(dir.path()).arg("migrate").assert().code(1);
+    for (command, code) in [("migrate:status", 0), ("recover", 5)] {
+        let step = report(db(dir.path()).arg(command), code)["steps"][0].clone();
+        assert_eq!(step["state"], "failed");
+        assert_eq!((&step["statement"], &step["kept"]), (&3.into(), &2.into()));
+        db(dir.path())
+            .arg(command)
+            .assert()
+            .code(code)
+            .stdout(predicate::str::contains(
+                "statement 3 failed; 2 statements before it are kept",
+            ));
+    }
+}
