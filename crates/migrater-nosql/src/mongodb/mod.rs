@@ -53,11 +53,18 @@ fn accepted(reply: &Document) -> Result<(), DriverError> {
         None => Ok(()),
         Some(error) => {
             let message = error.get_str("errmsg").unwrap_or("a write failed");
-            Err(Box::new(
-                StatementError::new(message, None, message.into()).leaving(
-                    "may have left some documents changed; look at them before the next run",
-                ),
-            ))
+            let failure = StatementError::new(message, None, message.into());
+            // FailedToParse and ConflictingUpdateOperators: the update itself
+            // is wrong, so the server never started it.
+            let refused = matches!(
+                error.get("code"),
+                Some(Bson::Int32(9 | 40) | Bson::Int64(9 | 40))
+            );
+            Err(Box::new(if refused {
+                failure.untouched()
+            } else {
+                failure.leaving("may have left some documents changed; look at them")
+            }))
         }
     }
 }

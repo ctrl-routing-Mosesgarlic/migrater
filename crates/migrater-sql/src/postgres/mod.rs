@@ -191,9 +191,13 @@ impl Driver for Postgres {
         crate::outside::outside_only(operation, Backend::Postgres)
     }
 
-    /// A procedure or a `DO` block may commit and then fail.
+    /// A procedure, or a `DO` block that commits or calls one, may keep
+    /// something and then fail. Any other statement is all or nothing.
     fn fails_cleanly(&self, _operation: &Operation, statement: &str) -> bool {
-        !crate::words::starts_with(statement, &["CALL", "DO"])
+        let text = statement.to_ascii_uppercase();
+        let block = crate::words::starts_with(statement, &["DO"]);
+        let commits = text.contains("COMMIT") || text.contains("CALL");
+        !crate::words::starts_with(statement, &["CALL"]) && !(block && commits)
     }
 
     fn batch_atomic(&self) -> bool {

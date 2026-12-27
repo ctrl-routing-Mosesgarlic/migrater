@@ -22,7 +22,7 @@ If a resume itself fails, fix the cause and run `cargo db recover --resume` agai
 
 **In production** the two marks need the name of the migration you checked: `cargo db recover --mark-applied --migration add_phone --confirm`. They drop nothing, so this works without `allow_destructive`. Look at the database first: Migrater takes your word for it.
 
-Each choice writes a `recover` row to the journal naming it. A clean failure of a migration's first statement changed nothing, so it does not block the next run.
+Each choice writes a `recover` row to the journal naming it. A clean failure of a migration's first statement changed nothing, so it does not block the next run or a `baseline`. If that is not certain, it does: a procedure that may have committed, native code outside a transaction, or a MongoDB update that failed after it had begun. `migrate:status` then shows `ambiguous`. Look at the database and use one of the marks.
 
 PostgreSQL leaves an invalid index behind when a concurrent build fails. Migrater drops the one its own statement left, so the next run can build it again. If it finds an older one with that name, or cannot drop it, it names the index and the command that removes it.
 

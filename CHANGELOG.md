@@ -8,6 +8,7 @@ All notable changes are recorded here. The format follows Keep a Changelog, and 
 
 - `baseline` refused a database after a `migrate` that had failed at its first statement and changed nothing. It now adopts it. A half-finished step still blocks, now with exit 5 instead of 3, its name and the way out.
 - `migrate:status` and `recover` said only that a migration had failed. They now name the statement and how many before it are kept, also in JSON (`statement`, `kept`).
+- A migration's first statement that failed half-way, such as a MongoDB update or a procedure, was treated as if nothing had happened, and the next `migrate` ran it again. It now needs `recover` first, as later statements do.
 - The library switched on `preserve_order` of `serde_json` and `toml` for the whole program that uses it. A program that relied on this must now switch it on itself.
 
 ### Added

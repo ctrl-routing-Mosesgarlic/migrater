@@ -112,7 +112,7 @@ async fn tidy(
         let names = list(&old);
         Box::new(error.leaving(format!(
             "found the invalid index {names}, which an earlier build left; remove it with DROP INDEX CONCURRENTLY {names}"
-        )))
+        )).untouched())
     } else {
         error
     }

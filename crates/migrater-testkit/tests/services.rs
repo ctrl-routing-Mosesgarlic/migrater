@@ -1995,6 +1995,89 @@ async fn a_half_finished_step_still_blocks_a_baseline(fixture: Fixture) {
     assert_eq!(fixture.history().await, 1);
 }
 
+/// Checks that a baseline is refused, writes nothing, and works once the
+/// step is resolved.
+async fn blocks_until_recovered(fixture: &Fixture, all: &Registry, version: u64) {
+    let version = Version::new(version).unwrap();
+    let database = fixture.database().await;
+    let again = database.migrate(all).await.unwrap_err();
+    assert_eq!(again.kind(), FailureKind::RecoveryRequired, "{again}");
+    let refused = database.adopt(all, version, true).await.unwrap_err();
+    assert_eq!(refused.kind(), FailureKind::RecoveryRequired, "{refused}");
+    assert_eq!(fixture.history().await, 0);
+    database
+        .recover(all, RecoverAction::MarkRolledBack)
+        .await
+        .unwrap();
+    database.adopt(all, version, true).await.unwrap();
+}
+
+// M20: a first statement that fails half-way is not "nothing happened". It
+// blocks the next run and a baseline until a person has looked.
+async fn a_first_statement_that_may_be_half_done_blocks(fixture: Fixture) {
+    let mut step = create(&fixture, 20_260_101_000_001, "step");
+    step.meta.transaction = TransactionMode::Disabled;
+    match fixture.backend {
+        Backend::Postgres => {
+            fixture
+                .execute("CREATE PROCEDURE half() LANGUAGE plpgsql AS $$ BEGIN CREATE TABLE left_over (a int); COMMIT; PERFORM 1/0; END $$")
+                .await;
+            step.up = vec![Operation::raw_sql("CALL half()")];
+        }
+        Backend::Mysql => {
+            fixture
+                .execute("CREATE PROCEDURE half() BEGIN CREATE TABLE left_over (a int); SELECT * FROM nowhere; END")
+                .await;
+            step.up = vec![Operation::raw_sql("CALL half()")];
+        }
+        Backend::Sqlite => return, // One statement is always all or nothing.
+        _ => {
+            let mut schema = Schema::default();
+            schema
+                .update_documents(
+                    "users",
+                    migrater::Document::object(),
+                    migrater::Document::object()
+                        .with("$inc", migrater::Document::object().with("n", 1)),
+                )
+                .unwrap();
+            step.up = schema.into_operations();
+            let client = mongodb::Client::with_uri_str(&fixture.url).await.unwrap();
+            client
+                .default_database()
+                .unwrap()
+                .collection::<Document>("users")
+                .insert_many([doc! { "n": 1 }, doc! { "n": "text" }])
+                .await
+                .unwrap();
+            client.shutdown().await;
+        }
+    }
+    let all = registry(vec![step]);
+    let database = fixture.database().await;
+    database.migrate(&all).await.unwrap_err();
+    blocks_until_recovered(&fixture, &all, 20_260_101_000_001).await;
+}
+
+// M17: a process killed before or after its first statement blocks a
+// baseline on every database.
+async fn a_killed_run_still_blocks_a_baseline(fixture: Fixture) {
+    for point in [
+        crash::FaultPoint::BeforeStatement(1),
+        crash::FaultPoint::AfterStatement(1),
+    ] {
+        let fixture = fixture.another().await;
+        crash_at(&fixture, point);
+        for name in TWO {
+            if !fixture.user_objects().await.contains(&name.to_owned()) {
+                fixture.unmanaged(name).await;
+            }
+        }
+        let all = registry(vec![journaled(&fixture, &TWO)]);
+        blocks_until_recovered(&fixture, &all, 20_260_101_000_001).await;
+    }
+}
+
 // M18: the status says at which statement a migration stopped, and how many
 // before it are kept; but not for a file that runs whole.
 async fn the_status_says_where_a_migration_stopped(fixture: Fixture) {
@@ -2414,6 +2497,8 @@ macro_rules! suite {
             case!(a_failed_first_migrate_does_not_block_a_baseline);
             case!(a_half_finished_step_still_blocks_a_baseline);
             case!(the_status_says_where_a_migration_stopped);
+            case!(a_first_statement_that_may_be_half_done_blocks);
+            case!(a_killed_run_still_blocks_a_baseline);
             case!(a_failed_resume_can_be_resumed);
             case!(a_fresh_killed_anywhere_never_disagrees);
             case!(a_fresh_stopped_anywhere_never_disagrees);

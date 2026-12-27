@@ -387,11 +387,16 @@ impl Error {
                     format!("`{migration}` failed: {}", reason(source.as_ref())),
                     format!("It {left}."),
                 ];
+                let changed = source
+                    .downcast_ref::<StatementError>()
+                    .and_then(StatementError::changed);
                 if *step > 1 {
                     lines.push(format!(
                         "{} earlier statement(s) of `{migration}` are kept; run `cargo db recover` before the next run.",
                         step - 1
                     ));
+                } else if changed != Some(false) {
+                    lines.push("Run `cargo db recover` before the next run.".to_owned());
                 }
                 lines
             }
@@ -473,6 +478,7 @@ pub struct StatementError {
     line: Option<usize>,
     in_file: bool,
     left: Option<String>,
+    changed: Option<bool>,
     source: DriverError,
 }
 
@@ -484,6 +490,7 @@ impl StatementError {
             line,
             in_file: false,
             left: None,
+            changed: None,
             source,
         }
     }
@@ -493,7 +500,21 @@ impl StatementError {
     #[must_use]
     pub fn leaving(mut self, left: impl Into<String>) -> Self {
         self.left = Some(left.into());
+        self.changed = Some(true);
         self
+    }
+
+    /// Says that the statement itself changed nothing for certain, whatever
+    /// kind of statement it is.
+    #[must_use]
+    pub fn untouched(mut self) -> Self {
+        self.changed = Some(false);
+        self
+    }
+
+    /// Whether it may have changed something, where the driver knows.
+    pub(crate) fn changed(&self) -> Option<bool> {
+        self.changed
     }
 
     pub fn left(&self) -> Option<&str> {

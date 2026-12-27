@@ -124,26 +124,32 @@ pub(super) async fn run(
                     .await;
                 return Err(ambiguous(job, step, source));
             }
-            session
-                .journal(&current.outcome(StepResult::Failed))
-                .await
-                .map_err(Error::Driver)?;
             let operation = &job.operations[position];
-            let said = source
-                .downcast_ref::<StatementError>()
-                .and_then(StatementError::left)
-                .map(str::to_owned);
+            let statement = source.downcast_ref::<StatementError>();
+            let said = statement.and_then(StatementError::left).map(str::to_owned);
             let clean = !matches!(operation, Operation::Custom { .. })
                 && rendered.0 == position
                 && rendered
                     .1
                     .get(index - first)
                     .is_some_and(|sql| driver.fails_cleanly(operation, sql));
+            let changed = statement
+                .and_then(StatementError::changed)
+                .unwrap_or(!clean);
+            // `failed` at the first statement means that nothing happened, so
+            // the next run may start again. If that is not certain, a person
+            // decides with `recover` (M20).
+            let result = if changed && step == 1 {
+                StepResult::Ambiguous
+            } else {
+                StepResult::Failed
+            };
+            session
+                .journal(&current.outcome(result))
+                .await
+                .map_err(Error::Driver)?;
             let left = said.or_else(|| {
-                (!clean).then(|| {
-                    "may have left something behind; look at the database before the next run"
-                        .to_owned()
-                })
+                changed.then(|| "may have left something behind; look at the database".to_owned())
             });
             let migration = job.name.to_owned();
             return Err(match left {
