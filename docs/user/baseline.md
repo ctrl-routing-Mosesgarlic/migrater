@@ -2,7 +2,7 @@
 
 `cargo db baseline --version V --confirm` records every migration up to and including version `V` as applied, in batch 1, without running them. It refuses unless:
 
-- history is empty (Migrater has never migrated this database);
+- history is empty (Migrater has never applied a migration to this database). A `migrate` that failed at its first statement, for example because the table exists, does not count. If an earlier run stopped later than that, resolve it with [`recover`](recovery.md) first;
 - every table, column, index and collection those migrations create exists, as `schema:inspect` sees it;
 - every migration's effect can be checked: a raw SQL step must declare the objects it creates with `owns`.
 

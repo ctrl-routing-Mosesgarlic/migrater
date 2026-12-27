@@ -46,9 +46,8 @@ pub(crate) fn pending(
     })
 }
 
-/// Every applied row must match a definition, unedited, and no earlier run
-/// may have stopped part-way.
-pub(crate) fn check_history(ordered: &[Compiled], snapshot: &Snapshot) -> Result<()> {
+/// Refuses while a step of an earlier run may have left partial work.
+pub(crate) fn check_open(ordered: &[Compiled], snapshot: &Snapshot) -> Result<()> {
     let blocking: Vec<String> = snapshot
         .blocking()
         .map(|open| {
@@ -72,6 +71,13 @@ pub(crate) fn check_history(ordered: &[Compiled], snapshot: &Snapshot) -> Result
     if !blocking.is_empty() {
         return Err(Error::RecoveryRequired(blocking));
     }
+    Ok(())
+}
+
+/// Every applied row must match a definition, unedited, and no earlier run
+/// may have stopped part-way.
+pub(crate) fn check_history(ordered: &[Compiled], snapshot: &Snapshot) -> Result<()> {
+    check_open(ordered, snapshot)?;
     let known: BTreeMap<Version, &Compiled> = ordered
         .iter()
         .map(|migration| (migration.meta.version, migration))

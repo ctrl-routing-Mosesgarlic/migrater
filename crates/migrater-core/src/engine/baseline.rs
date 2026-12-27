@@ -76,6 +76,7 @@ pub async fn adopt_database(
     let outcome = locked(
         session.as_mut(),
         context,
+        &ordered,
         &chosen,
         &missing,
         accept_unverified,
@@ -114,6 +115,7 @@ fn guard(driver: &dyn DynDriver, context: &RunContext, database: Option<&str>) -
 async fn locked(
     session: &mut dyn DynSession,
     context: &RunContext,
+    ordered: &[Compiled],
     chosen: &[&Compiled],
     missing: &[String],
     accept_unverified: bool,
@@ -122,7 +124,15 @@ async fn locked(
         .lock(&context.metadata.run_id, &context.policy.lock)
         .await
         .map_err(Error::Driver)?;
-    let result = record(session, context, chosen, missing, accept_unverified).await;
+    let result = record(
+        session,
+        context,
+        ordered,
+        chosen,
+        missing,
+        accept_unverified,
+    )
+    .await;
     let unlocked = session.unlock().await.map_err(Error::Driver);
     let adopted = result?;
     unlocked?;
@@ -132,12 +142,15 @@ async fn locked(
 async fn record(
     session: &mut dyn DynSession,
     context: &RunContext,
+    ordered: &[Compiled],
     chosen: &[&Compiled],
     missing: &[String],
     accept_unverified: bool,
 ) -> Result<Adopted> {
     let snapshot = session.snapshot().await.map_err(Error::Driver)?;
-    if !snapshot.applied.is_empty() || !snapshot.open.is_empty() {
+    // A first statement that failed changed nothing, so it does not count.
+    plan::check_open(ordered, &snapshot)?;
+    if !snapshot.applied.is_empty() {
         return Err(Error::Baseline(
             "history is not empty; baseline only adopts a database Migrater has never migrated"
                 .into(),

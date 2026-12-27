@@ -1920,6 +1920,77 @@ async fn the_text_of_a_failure_starts_with_the_reason(fixture: Fixture) {
     assert_eq!(text.matches(&reason).count(), 1, "said once: {text}");
 }
 
+/// A migration outside a transaction that fails at its first or second
+/// statement, on a database where `users` exists.
+fn stops_at(fixture: &Fixture, statement: usize) -> FileMigration {
+    let mut whole = if statement == 1 {
+        journaled(fixture, &["users"])
+    } else {
+        journaled(fixture, &["first", "users"])
+    };
+    if !fixture.sql() {
+        // Creating a collection that exists succeeds, so something else fails.
+        let mut schema = Schema::default();
+        schema
+            .update_documents(
+                "users",
+                migrater::Document::object(),
+                migrater::Document::object().with("$nosuch", migrater::Document::object()),
+            )
+            .unwrap();
+        whole.up.truncate(statement - 1);
+        whole.up.append(&mut schema.into_operations());
+    }
+    whole
+}
+
+// M17: a `migrate` that failed at its first statement changed nothing, so it
+// does not stand in the way of a baseline.
+async fn a_failed_first_migrate_does_not_block_a_baseline(fixture: Fixture) {
+    fixture.unmanaged("users").await;
+    let all = registry(vec![stops_at(&fixture, 1)]);
+    let version = Version::new(20_260_101_000_001).unwrap();
+    let database = fixture.database().await;
+    for _ in 0..2 {
+        database.migrate(&all).await.unwrap_err();
+    }
+    assert_eq!(fixture.history().await, 0);
+    database.adopt(&all, version, true).await.unwrap();
+    assert_eq!(fixture.history().await, 1);
+    assert!(database.migrate(&all).await.unwrap().applied.is_empty());
+    let again = database.adopt(&all, version, true).await.unwrap_err();
+    assert!(
+        again.to_string().contains("history is not empty"),
+        "{again}"
+    );
+}
+
+// M17, the other side: a half-finished step still blocks, and the refusal
+// names it and the way out.
+async fn a_half_finished_step_still_blocks_a_baseline(fixture: Fixture) {
+    fixture.unmanaged("users").await;
+    let half = stops_at(&fixture, 2);
+    let name = half.meta.name.clone();
+    let all = registry(vec![half]);
+    let version = Version::new(20_260_101_000_001).unwrap();
+    let database = fixture.database().await;
+    database.migrate(&all).await.unwrap_err();
+    let refused = database.adopt(&all, version, true).await.unwrap_err();
+    assert_eq!(refused.kind(), FailureKind::RecoveryRequired);
+    let text = refused.to_string();
+    assert!(
+        text.contains(&name) && text.contains("statement 2"),
+        "{text}"
+    );
+    assert_eq!(fixture.history().await, 0);
+    database
+        .recover(&all, RecoverAction::MarkRolledBack)
+        .await
+        .unwrap();
+    database.adopt(&all, version, true).await.unwrap();
+    assert_eq!(fixture.history().await, 1);
+}
+
 /// An error and everything that caused it, one line each.
 fn chain(error: &Error) -> String {
     let mut text = error.to_string();
@@ -2302,6 +2373,8 @@ macro_rules! suite {
             case!(an_empty_database_is_not_adopted);
             case!(transaction_control_in_a_file_is_warned_about);
             case!(the_text_of_a_failure_starts_with_the_reason);
+            case!(a_failed_first_migrate_does_not_block_a_baseline);
+            case!(a_half_finished_step_still_blocks_a_baseline);
             case!(a_failed_resume_can_be_resumed);
             case!(a_fresh_killed_anywhere_never_disagrees);
             case!(a_fresh_stopped_anywhere_never_disagrees);
