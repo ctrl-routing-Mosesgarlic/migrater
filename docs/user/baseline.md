@@ -6,7 +6,7 @@
 - every table, column, index and collection those migrations create exists, as `schema:inspect` sees it;
 - every migration's effect can be checked: a raw SQL step must declare the objects it creates with `owns`.
 
-Functions, policies, grants, roles, rows and objects in other schemas cannot be checked. If you know that the database matches such migrations, add `--accept-unverified`. Migrater then checks what it can, names the migrations it takes on your word, and records them. If your word is wrong, later migrations may fail, because Migrater believes those effects are there.
+Functions, policies, grants, roles, rows and objects in other schemas cannot be checked. If you know that the database matches such migrations, add `--accept-unverified`. It still refuses when raw SQL creates a table, schema or other object that is not there, so an empty or wrong database is not adopted by mistake. Migrater checks what it can, names the migrations it takes on your word, and records them. If your word is wrong, later migrations may fail, because Migrater believes those effects are there.
 
 **In production**, name the database you mean: `cargo db baseline --version <last> --database shop --confirm`. The name must be the one the connection leads to (for SQLite, the file name), so a wrong address is refused. This works without `allow_destructive`, because a baseline drops nothing.
 

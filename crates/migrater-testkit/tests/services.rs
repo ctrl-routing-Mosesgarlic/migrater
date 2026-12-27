@@ -1842,6 +1842,34 @@ async fn a_named_database_can_be_adopted_in_production(fixture: Fixture) {
     assert_eq!(fixture.history().await, 1);
 }
 
+// M14: an empty database is not adopted on a person's word, when the raw SQL
+// says what it creates. What a later file drops or renames is not missed.
+async fn an_empty_database_is_not_adopted(fixture: Fixture) {
+    if !fixture.sql() {
+        return; // No SQL files; collections are checked already.
+    }
+    let make = |version, name, up: &str| sql_file(version, name, up, "SELECT 1;");
+    let one = "CREATE TABLE q1 (a INT);\nCREATE TABLE old (a INT);\nCREATE TABLE gone (a INT);\n";
+    let two =
+        "INSERT INTO q1 VALUES (1);\nDROP TABLE gone;\nALTER TABLE old RENAME TO fresh_name;\n";
+    let all = registry(vec![
+        make(20_260_101_000_001, "one", one),
+        make(20_260_101_000_002, "two", two),
+    ]);
+    let version = Version::new(20_260_101_000_002).unwrap();
+    let database = fixture.database().await;
+    for word in [true, false] {
+        let error = database.adopt(&all, version, word).await.unwrap_err();
+        let text = error.to_string();
+        assert!(text.contains("table q1"), "{text}");
+        assert!(!text.contains("gone") && !text.contains("old"), "{text}");
+    }
+    assert_eq!(fixture.history().await, 0);
+    fixture.execute("CREATE TABLE q1 (a INT)").await;
+    let adopted = database.adopt(&all, version, true).await.unwrap();
+    assert_eq!(adopted.unverified, ["one", "two"]);
+}
+
 /// An error and everything that caused it, one line each.
 fn chain(error: &Error) -> String {
     let mut text = error.to_string();
@@ -2218,6 +2246,7 @@ macro_rules! suite {
             case!(a_file_that_ends_its_transaction_is_told_so);
             case!(an_uncertain_failure_claims_nothing);
             case!(a_named_database_can_be_adopted_in_production);
+            case!(an_empty_database_is_not_adopted);
             case!(a_failed_resume_can_be_resumed);
             case!(a_fresh_killed_anywhere_never_disagrees);
             case!(a_fresh_stopped_anywhere_never_disagrees);

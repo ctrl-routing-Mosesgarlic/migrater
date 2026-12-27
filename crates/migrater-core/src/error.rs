@@ -181,7 +181,7 @@ pub enum Error {
 }
 
 /// The first names of a list that may be long.
-fn first(names: &[String], count: usize) -> String {
+pub(crate) fn first(names: &[String], count: usize) -> String {
     let shown = names[..names.len().min(count)].join(", ");
     match names.len().saturating_sub(count) {
         0 => shown,

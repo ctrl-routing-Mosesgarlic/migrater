@@ -5,8 +5,8 @@ use crate::driver::{DynDriver, DynSession, SchemaSnapshot};
 use crate::plan;
 use crate::registry::Compiled;
 use crate::{
-    Direction, Error, HistoryChange, JournalEntry, NewRow, Registry, Result, RunContext,
-    StepResult, Version, inventory,
+    Capability, Direction, Error, HistoryChange, JournalEntry, NewRow, Registry, Result,
+    RunContext, StepResult, Version, inventory,
 };
 
 /// Records every migration up to and including `up_to` as applied, in one
@@ -62,8 +62,25 @@ pub async fn adopt_database(
     if !chosen.iter().any(|m| m.meta.version == up_to) {
         return Err(Error::Baseline(format!("no migration has version {up_to}")));
     }
+    let operations: Vec<Operation> = chosen
+        .iter()
+        .flat_map(|migration| &migration.up)
+        .filter(|operation| driver.capability(operation) != Capability::Skip)
+        .cloned()
+        .collect();
+    let missing = driver
+        .read_missing(&operations)
+        .await
+        .map_err(Error::Driver)?;
     let mut session = driver.session().await.map_err(Error::Driver)?;
-    let outcome = locked(session.as_mut(), context, &chosen, accept_unverified).await;
+    let outcome = locked(
+        session.as_mut(),
+        context,
+        &chosen,
+        &missing,
+        accept_unverified,
+    )
+    .await;
     let closed = session.close().await.map_err(Error::Driver);
     let adopted = outcome?;
     closed?;
@@ -98,13 +115,14 @@ async fn locked(
     session: &mut dyn DynSession,
     context: &RunContext,
     chosen: &[&Compiled],
+    missing: &[String],
     accept_unverified: bool,
 ) -> Result<Adopted> {
     session
         .lock(&context.metadata.run_id, &context.policy.lock)
         .await
         .map_err(Error::Driver)?;
-    let result = record(session, context, chosen, accept_unverified).await;
+    let result = record(session, context, chosen, missing, accept_unverified).await;
     let unlocked = session.unlock().await.map_err(Error::Driver);
     let adopted = result?;
     unlocked?;
@@ -115,6 +133,7 @@ async fn record(
     session: &mut dyn DynSession,
     context: &RunContext,
     chosen: &[&Compiled],
+    missing: &[String],
     accept_unverified: bool,
 ) -> Result<Adopted> {
     let snapshot = session.snapshot().await.map_err(Error::Driver)?;
@@ -142,6 +161,12 @@ async fn record(
         return Err(Error::Baseline(format!(
             "the database does not match the migrations: {}",
             wrong.join("; ")
+        )));
+    }
+    if !missing.is_empty() {
+        return Err(Error::Baseline(format!(
+            "the database does not match the migrations: their SQL creates objects that do not exist here: {}. Is this the right database?",
+            crate::error::first(missing, 10)
         )));
     }
     if !unverified.is_empty() && !accept_unverified {

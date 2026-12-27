@@ -87,6 +87,37 @@ impl Mysql {
     }
 }
 
+/// Whether an object that raw SQL names exists; `None` when an ordinary
+/// account cannot see it.
+async fn present(
+    conn: &mut MySqlConnection,
+    object: &crate::leftovers::Created,
+) -> Outcome<Option<bool>> {
+    let query = match object.kind {
+        "schema" => {
+            "SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name = ? AND ? IS NULL"
+        }
+        "function" | "procedure" => {
+            "SELECT COUNT(*) FROM information_schema.routines WHERE routine_name = ? AND routine_schema = COALESCE(?, DATABASE())"
+        }
+        "event" => {
+            "SELECT COUNT(*) FROM information_schema.events WHERE event_name = ? AND event_schema = COALESCE(?, DATABASE())"
+        }
+        "table" | "view" => {
+            "SELECT COUNT(*) FROM information_schema.tables WHERE table_name = ? AND table_schema = COALESCE(?, DATABASE())"
+        }
+        // An ordinary account cannot see the server's accounts.
+        _ => return Ok(None),
+    };
+    let found: i64 = sqlx::query_scalar(query)
+        .bind(&object.name)
+        .bind(object.schema.as_deref())
+        .fetch_one(&mut *conn)
+        .await
+        .classified()?;
+    Ok(Some(found > 0))
+}
+
 impl Driver for Mysql {
     type Session = MysqlSession;
 
@@ -122,6 +153,22 @@ impl Driver for Mysql {
         false
     }
 
+    async fn read_missing(&self, operations: &[Operation]) -> Outcome<Vec<String>> {
+        let lasting = crate::leftovers::lasting(operations, Backend::Mysql);
+        let mut missing = Vec::new();
+        if lasting.is_empty() {
+            return Ok(missing);
+        }
+        let mut conn = self.reader().await?;
+        for object in lasting {
+            if present(&mut conn, &object).await? == Some(false) {
+                missing.push(object.to_string());
+            }
+        }
+        conn.close().await.classified()?;
+        Ok(missing)
+    }
+
     async fn read_leftovers(
         &self,
         replay: &[Operation],
@@ -135,32 +182,10 @@ impl Driver for Mysql {
         let mut conn = self.reader().await?;
         let mut left = Vec::new();
         for object in created {
-            let query = match object.kind {
-                "schema" => {
-                    "SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name = ? AND ? IS NULL"
-                }
-                "function" | "procedure" => {
-                    "SELECT COUNT(*) FROM information_schema.routines WHERE routine_name = ? AND routine_schema = COALESCE(?, DATABASE())"
-                }
-                "event" => {
-                    "SELECT COUNT(*) FROM information_schema.events WHERE event_name = ? AND event_schema = COALESCE(?, DATABASE())"
-                }
-                "table" | "view" => {
-                    "SELECT COUNT(*) FROM information_schema.tables WHERE table_name = ? AND table_schema = COALESCE(?, DATABASE())"
-                }
-                // An ordinary account cannot see the server's accounts.
-                _ => continue,
-            };
             if object.schema.is_none() && dropped.contains(&object.name.to_lowercase()) {
                 continue;
             }
-            let found: i64 = sqlx::query_scalar(query)
-                .bind(&object.name)
-                .bind(object.schema.as_deref())
-                .fetch_one(&mut conn)
-                .await
-                .classified()?;
-            if found > 0 {
+            if present(&mut conn, &object).await? == Some(true) {
                 left.push(object.to_string());
             }
         }

@@ -136,6 +136,27 @@ fn outside(operation: &Operation) -> bool {
     )
 }
 
+/// Whether an object that raw SQL names exists.
+async fn present(
+    conn: &mut PgConnection,
+    home: &str,
+    object: &crate::leftovers::Created,
+) -> Outcome<bool> {
+    sqlx::query_scalar(match object.kind {
+                "schema" => "SELECT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = $2 AND $1 IS NOT NULL)",
+                "role" => "SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $2 AND $1 IS NOT NULL)",
+                "extension" => "SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = $2 AND $1 IS NOT NULL)",
+                "function" | "procedure" => "SELECT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = $1 AND p.proname = $2)",
+                "type" => "SELECT EXISTS (SELECT 1 FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace WHERE n.nspname = $1 AND t.typname = $2)",
+                _ => "SELECT EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = $1 AND c.relname = $2)",
+            })
+            .bind(home)
+            .bind(&object.name)
+            .fetch_one(&mut *conn)
+            .await
+            .classified()
+}
+
 impl Driver for Postgres {
     type Session = PostgresSession;
 
@@ -180,6 +201,23 @@ impl Driver for Postgres {
         true
     }
 
+    async fn read_missing(&self, operations: &[Operation]) -> Outcome<Vec<String>> {
+        let lasting = crate::leftovers::lasting(operations, Backend::Postgres);
+        let mut missing = Vec::new();
+        if lasting.is_empty() {
+            return Ok(missing);
+        }
+        let (mut conn, schema) = self.reader().await?;
+        for object in lasting {
+            let home = object.schema.as_deref().unwrap_or(&schema);
+            if !present(&mut conn, home, &object).await? {
+                missing.push(object.to_string());
+            }
+        }
+        conn.close().await.classified()?;
+        Ok(missing)
+    }
+
     async fn read_leftovers(
         &self,
         replay: &[Operation],
@@ -197,20 +235,7 @@ impl Driver for Postgres {
             if home == schema && dropped.contains(&object.name.to_lowercase()) {
                 continue;
             }
-            let present: bool = sqlx::query_scalar(match object.kind {
-                "schema" => "SELECT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = $2 AND $1 IS NOT NULL)",
-                "role" => "SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $2 AND $1 IS NOT NULL)",
-                "extension" => "SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = $2 AND $1 IS NOT NULL)",
-                "function" | "procedure" => "SELECT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = $1 AND p.proname = $2)",
-                "type" => "SELECT EXISTS (SELECT 1 FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace WHERE n.nspname = $1 AND t.typname = $2)",
-                _ => "SELECT EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = $1 AND c.relname = $2)",
-            })
-            .bind(home)
-            .bind(&object.name)
-            .fetch_one(&mut conn)
-            .await
-            .classified()?;
-            if present {
+            if present(&mut conn, home, &object).await? {
                 left.push(object.to_string());
             }
         }

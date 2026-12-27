@@ -66,6 +66,53 @@ pub(crate) fn created(operations: &[Operation], backend: Backend) -> Vec<Created
     found
 }
 
+/// What must exist once all of these operations have run, as far as the text
+/// shows. Anything uncertain is left out, because a wrong answer here would
+/// refuse a database that is right.
+pub(crate) fn lasting(operations: &[Operation], backend: Backend) -> Vec<Created> {
+    let mut gone = BTreeSet::new();
+    let mut drops = false;
+    let mut elsewhere = false;
+    for operation in operations {
+        match operation {
+            Operation::Custom { .. } => return Vec::new(), // It may drop anything.
+            Operation::RawSql(raw) => {
+                for statement in split_statements(&raw.sql, backend) {
+                    let text = statement.to_ascii_uppercase();
+                    let drop = text.contains("DROP");
+                    drops |= drop;
+                    if drop || text.contains("RENAME") || text.contains("SET SCHEMA") {
+                        gone.extend(mentions(&statement));
+                    }
+                    elsewhere |= text.contains("SEARCH_PATH")
+                        || words(&statement, 1)
+                            .iter()
+                            .any(|w| w.eq_ignore_ascii_case("USE"));
+                }
+            }
+            Operation::DropTable(name) => {
+                drops = true;
+                gone.insert(name.as_str().to_lowercase());
+            }
+            Operation::RenameTable { from, .. } => {
+                gone.insert(from.as_str().to_lowercase());
+            }
+            _ => {}
+        }
+    }
+    let is_gone = |name: &str| gone.contains(&name.to_lowercase());
+    let mut found = created(operations, backend);
+    found.retain(|object| {
+        // A drop can take a view, a type or a function along unnamed.
+        let stays = !drops || matches!(object.kind, "schema" | "table" | "role" | "extension");
+        let home = object.schema.is_some()
+            || !elsewhere
+            || matches!(object.kind, "schema" | "role" | "extension");
+        stays && home && !is_gone(&object.name) && !object.schema.as_deref().is_some_and(is_gone)
+    });
+    found
+}
+
 /// Every name a text mentions, in lower case.
 pub(crate) fn mentions(text: &str) -> impl Iterator<Item = String> + '_ {
     text.split(|c: char| !(c.is_alphanumeric() || c == '_'))
@@ -74,6 +121,7 @@ pub(crate) fn mentions(text: &str) -> impl Iterator<Item = String> + '_ {
 }
 
 /// The names a reset drops, in lower case.
+#[cfg(any(feature = "postgres", feature = "mysql"))]
 pub(crate) fn dropped(reset: &[Operation]) -> BTreeSet<String> {
     let mut names = BTreeSet::new();
     for operation in reset {
@@ -105,6 +153,9 @@ fn parse(statement: &str, backend: Backend) -> Option<Created> {
                 while words.next_if(|w| w.starts_with('@')).is_some() {}
             }
             _ if MODIFIERS.contains(&word.as_str()) => {}
+            // In PostgreSQL a database is no schema, and an event trigger and
+            // a user mapping are neither events nor roles.
+            "DATABASE" | "EVENT" if backend == Backend::Postgres => return None,
             "SCHEMA" | "DATABASE" => break "schema",
             "TABLE" => break "table",
             "VIEW" => break "view",
@@ -124,6 +175,9 @@ fn parse(statement: &str, backend: Backend) -> Option<Created> {
         return None; // IF NOT EXISTS
     }
     let name = words.next()?;
+    if is(name, "AUTHORIZATION") || (is(name, "MAPPING") && kind == "role") {
+        return None;
+    }
     let mut parts: Vec<String> = Vec::new();
     for part in dotted(name) {
         parts.push(match unquoted(&part) {
@@ -198,6 +252,36 @@ mod tests {
             ),
             ["procedure P", "event e"]
         );
+    }
+
+    #[test]
+    fn only_what_surely_lasts_is_missed() {
+        let lasting = |sql: &str| -> Vec<String> {
+            lasting(&[Operation::raw_sql(sql)], Backend::Postgres)
+                .iter()
+                .map(Created::to_string)
+                .collect()
+        };
+        assert_eq!(
+            lasting(
+                "CREATE SCHEMA core; CREATE TABLE core.a (id int); CREATE FUNCTION f() RETURNS int LANGUAGE sql AS 'SELECT 1';"
+            ),
+            ["schema core", "table core.a", "function f"]
+        );
+        for sql in [
+            "CREATE TABLE a (id int); DROP TABLE a;",
+            "CREATE TABLE a (id int); ALTER TABLE a RENAME TO b;",
+            "CREATE TABLE a (id int); ALTER TABLE a SET SCHEMA core;",
+            "CREATE TABLE core.a (id int); DROP SCHEMA core CASCADE;",
+            "CREATE VIEW v AS SELECT 1; DROP TABLE t CASCADE;",
+            "SET search_path = core; CREATE TABLE a (id int);",
+            "CREATE SCHEMA AUTHORIZATION joe;",
+            "CREATE DATABASE other;",
+            "CREATE USER MAPPING FOR joe SERVER s;",
+            "CREATE EVENT TRIGGER t ON ddl_command_end EXECUTE FUNCTION f();",
+        ] {
+            assert_eq!(lasting(sql), [""; 0], "{sql}");
+        }
     }
 
     #[test]

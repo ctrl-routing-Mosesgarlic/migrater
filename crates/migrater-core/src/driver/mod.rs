@@ -54,6 +54,16 @@ pub trait Driver: Send + Sync {
         async { Ok(Vec::new()) }
     }
 
+    /// Objects that raw SQL in `operations` creates for good and that do not
+    /// exist. Read under the same rule as `read_snapshot`.
+    fn read_missing(
+        &self,
+        operations: &[Operation],
+    ) -> impl Future<Output = Outcome<Vec<String>>> + Send {
+        let _ = operations;
+        async { Ok(Vec::new()) }
+    }
+
     /// The statements an operation would run, for dry runs. Reads nothing.
     /// Returns as many entries as [`Session::statements`], which the
     /// journal numbers.

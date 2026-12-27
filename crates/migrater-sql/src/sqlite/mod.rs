@@ -174,6 +174,29 @@ impl Driver for Sqlite {
     }
 
     /// Reads history without creating or changing any file (D1).
+    async fn read_missing(&self, operations: &[Operation]) -> Outcome<Vec<String>> {
+        let lasting = crate::leftovers::lasting(operations, Backend::Sqlite);
+        if lasting.is_empty() {
+            return Ok(Vec::new());
+        }
+        let schema = self.read_schema().await?;
+        Ok(lasting
+            .iter()
+            .filter(|object| {
+                matches!(object.kind, "table" | "view")
+                    && object
+                        .schema
+                        .as_deref()
+                        .is_none_or(|s| s.eq_ignore_ascii_case("main"))
+                    && !schema
+                        .objects
+                        .iter()
+                        .any(|found| found.name.eq_ignore_ascii_case(&object.name))
+            })
+            .map(ToString::to_string)
+            .collect())
+    }
+
     async fn read_snapshot(&self) -> Outcome<Snapshot> {
         read::read(
             self.options(),
