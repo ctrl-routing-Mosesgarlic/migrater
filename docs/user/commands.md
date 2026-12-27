@@ -21,7 +21,7 @@ Every command is `cargo db <command>`. Global flags: `--config PATH`, `--connect
 
 A destructive command needs `--confirm`, a connection with `allow_destructive = true`, and an environment that is not `production`; an unset environment counts as production. Before running it prints the target, the environment and what it affects.
 
-`--output` is the shape of what a command prints. With `json`, stdout carries exactly one document matching `contracts/report.v1.schema.json`, and diagnostics go to stderr. `--format` exists only on `init` and `make:*`, where it is the format of the files written.
+`--output` is the shape of what a command prints. With `json`, stdout carries exactly one document matching `contracts/report.v1.schema.json`, and diagnostics go to stderr. A command that fails adds `error`, with `kind`, `reason` and, where they are known, `migration`, `line` and `details`: `{"kind":"transaction_aborted","migration":"c","line":4,"reason":"relation \"x\" does not exist","details":["Nothing of `c` was kept."]}`. `migrate:validate` that finds drift and `recover` that lists open steps report those in `steps` instead. `--format` exists only on `init` and `make:*`, where it is the format of the files written.
 
 ## Exit codes
 

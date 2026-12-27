@@ -70,6 +70,7 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> ExitCode {
             Outcome {
                 code: exit::code(error.kind()),
                 dry_run: cli.command.dry_run(),
+                error: Some(migrater::runner::failure(&error)),
                 ..Outcome::default()
             }
         }

@@ -8,6 +8,12 @@
     "dry_run": {"type": "boolean"}, "batch": {"type": "integer", "minimum": 1},
     "duration_ms": {"type": "integer","minimum": 0}, "lock_wait_ms": {"type": "integer","minimum": 0},
     "notes": {"type": "array", "items": {"type": "string"}},
+    "error": {"type": "object", "additionalProperties": false, "required": ["kind","reason"],
+      "properties": {
+        "kind": {"enum": ["validation","contention","transaction_aborted","step_failed","database","ambiguous_outcome","recovery_required","refused","configuration","read_refused"]},
+        "reason": {"type": "string"}, "migration": {"type": "string"}, "line": {"type": "integer", "minimum": 1},
+        "details": {"type": "array", "items": {"type": "string"}}
+      }},
     "objects": {"type": "array", "items": {
       "type": "object", "additionalProperties": false, "required": ["kind","name"],
       "properties": {
@@ -27,7 +33,7 @@
     "steps": {"type": "array", "items": {
       "type": "object", "additionalProperties": false, "required": ["name","state"],
       "properties": {
-        "name": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,62}$"},
+        "name": {"type": "string", "pattern": "^([a-z][a-z0-9_]{0,62}|migrate:fresh)$"},
         "state": {"enum": ["pending","applied","reverted","changed","missing","interrupted","out_of_order","failed","ambiguous","draft"]},
         "duration_ms": {"type": "integer","minimum": 0}
       }

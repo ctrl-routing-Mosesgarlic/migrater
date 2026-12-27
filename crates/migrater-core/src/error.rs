@@ -276,7 +276,82 @@ impl Error {
     }
 }
 
+impl FailureKind {
+    /// The name in `contracts/exit-codes.toml` and in report v1.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Validation => "validation",
+            Self::Contention => "contention",
+            Self::TransactionAborted => "transaction_aborted",
+            Self::StepFailed => "step_failed",
+            Self::Database => "database",
+            Self::AmbiguousOutcome => "ambiguous_outcome",
+            Self::RecoveryRequired => "recovery_required",
+            Self::Refused => "refused",
+            Self::Configuration => "configuration",
+            Self::ReadRefused => "read_refused",
+        }
+    }
+}
+
+/// A failure as fields, for a program that shows or stores it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Failure {
+    pub kind: FailureKind,
+    /// The migration that failed, if one did.
+    pub migration: Option<String>,
+    /// The line of the migration's text, where the database names one.
+    pub line: Option<usize>,
+    pub reason: String,
+    /// What is kept and what to do next, one sentence or two each.
+    pub details: Vec<String>,
+}
+
 impl Error {
+    /// The failure as fields.
+    pub fn failure(&self) -> Failure {
+        let mut lines = self.explain().into_iter();
+        let first = lines.next().unwrap_or_default();
+        let failed = match self {
+            Self::Partial { source, .. } => source.as_ref(),
+            other => other,
+        };
+        let (migration, line, said) = match failed {
+            Self::Operation {
+                migration, source, ..
+            }
+            | Self::StepFailed {
+                migration, source, ..
+            }
+            | Self::StepLeft {
+                migration, source, ..
+            }
+            | Self::TransactionEnded { migration, source }
+            | Self::Ambiguous {
+                migration, source, ..
+            } => {
+                let statement = source.downcast_ref::<StatementError>();
+                let said = match statement {
+                    Some(error) => error.message().to_owned(),
+                    None => reason(source.as_ref()),
+                };
+                let line = statement
+                    .filter(|error| error.in_file)
+                    .and_then(StatementError::line);
+                (Some(migration.clone()), line, said)
+            }
+            _ => (None, None, first),
+        };
+        Failure {
+            kind: self.kind(),
+            migration,
+            line,
+            reason: said,
+            details: lines.collect(),
+        }
+    }
+
     /// The failure for a person, one line each: what failed and why, then
     /// what is kept. Nothing is said twice.
     pub fn explain(&self) -> Vec<String> {

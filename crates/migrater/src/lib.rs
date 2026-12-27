@@ -32,7 +32,7 @@ pub use migrater_core::seed::{
 pub use migrater_core::{
     Adopted, AppliedRow, BoxFuture, CONFIG_FILE, CancelToken, Capability, Change, Checksum,
     CustomContext, Direction, DirectorySource, Driver, DriverError, DynDriver, Environment, Error,
-    Event, ExecutionPolicy, ExecutionReport, FailureKind, FileMigration, InspectedColumn,
+    Event, ExecutionPolicy, ExecutionReport, Failure, FailureKind, FileMigration, InspectedColumn,
     InspectedIndex, InspectedObject, LockPolicy, Migration, MigrationFormat, MigrationMeta,
     MigrationObserver, MigrationState, Migrator, Name, NoopObserver, Plan, Planned, ReadRefused,
     RecoverAction, RedactedTarget, Registry, Report, ResolvedConfig, Result, RunContext,

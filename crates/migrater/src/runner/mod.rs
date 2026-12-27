@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 
 pub use args::{COMMANDS, Invocation, parse};
 use frames::Line;
+pub use frames::failure;
 
 use crate::{
     Database, DirectorySource, Error, MigrationState, Overrides, Registry, ResolvedConfig, Result,
@@ -33,6 +34,7 @@ struct Done {
     batch: Option<i64>,
     steps: Vec<Line>,
     notes: Vec<String>,
+    error: Option<Value>,
 }
 
 fn say(text: &str) {
@@ -99,6 +101,7 @@ fn direct(native: Registry) -> ExitCode {
             done.batch,
             &done.steps,
             &done.notes,
+            done.error.as_ref(),
         ));
     } else {
         for step in &done.steps {
@@ -168,7 +171,7 @@ fn child(native: Registry) -> ExitCode {
     };
     frames::emit(&json!({
         "type": kind,
-        "report": frames::report(&command, done.code, done.dry_run, done.batch, &done.steps, &done.notes),
+        "report": frames::report(&command, done.code, done.dry_run, done.batch, &done.steps, &done.notes, done.error.as_ref()),
     }));
     ExitCode::from(done.code)
 }
@@ -177,7 +180,7 @@ fn fail(command: &str, message: &str) -> ExitCode {
     say(&format!("error: {message}"));
     frames::emit(&json!({
         "type": "error",
-        "report": frames::report(command, exit::CONFIGURATION, false, None, &[], &[message.to_owned()]),
+        "report": frames::report(command, exit::CONFIGURATION, false, None, &[], &[message.to_owned()], Some(&failure(&Error::Configuration(message.to_owned())))),
     }));
     ExitCode::from(exit::CONFIGURATION)
 }
@@ -197,6 +200,7 @@ fn finish(result: Result<Done>) -> Done {
             batch: None,
             steps: Vec::new(),
             notes: lines,
+            error: Some(failure(&error)),
         }
     })
 }
@@ -239,6 +243,7 @@ async fn run(invocation: &Invocation, native: Registry) -> Result<Done> {
         batch: None,
         steps,
         notes: Vec::new(),
+        error: None,
     };
     match invocation.command.as_str() {
         "migrate:validate" => {

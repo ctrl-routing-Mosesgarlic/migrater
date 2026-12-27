@@ -35,6 +35,9 @@ pub fn document(command: &str, outcome: &Outcome) -> Value {
     if !outcome.notes.is_empty() {
         report.insert("notes".into(), json!(outcome.notes));
     }
+    if let Some(error) = &outcome.error {
+        report.insert("error".into(), error.clone());
+    }
     if let Some(objects) = &outcome.objects {
         report.insert("objects".into(), objects.clone());
     }

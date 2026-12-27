@@ -24,6 +24,8 @@ pub struct Outcome {
     pub steps: Vec<Line>,
     pub notes: Vec<String>,
     pub objects: Option<serde_json::Value>,
+    /// The `error` object of report v1, when the command failed.
+    pub error: Option<serde_json::Value>,
 }
 
 /// Where and how to print.

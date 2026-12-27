@@ -34,8 +34,8 @@ pub use engine::{
     seed as run_seeders, seed_preview, status, validate, warnings,
 };
 pub use error::{
-    ConfigurationError, ConnectionLost, DriverError, Error, FailureKind, LockBusy, ReadRefused,
-    Result, StatementError,
+    ConfigurationError, ConnectionLost, DriverError, Error, Failure, FailureKind, LockBusy,
+    ReadRefused, Result, StatementError,
 };
 pub use guard::Environment;
 pub use history::{AppliedRow, HistoryChange, NewRow, OpenStep, Snapshot, StepResult};

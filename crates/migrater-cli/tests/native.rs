@@ -125,8 +125,11 @@ fn a_native_project_runs_and_names_a_missing_feature() {
     );
     assert_eq!(code, 0, "{stderr}");
     assert!(!dir.join("var/none").exists());
-    let (code, _, stderr) = db(&dir, &["--config", "postgres.toml", "migrate"]);
+    let (code, json, stderr) = db(&dir, &["--config", "postgres.toml", "migrate"]);
     assert_eq!(code, 7, "{stderr}");
+    assert_eq!(json["error"]["kind"], "configuration", "{json}");
+    let reason = json["error"]["reason"].as_str().unwrap();
+    assert!(reason.contains("`postgres` feature"), "{json}");
     assert!(stderr.contains("`postgres` feature"), "{stderr}");
     // For people: the error once, on stderr, and nothing that sounds like
     // success on stdout.

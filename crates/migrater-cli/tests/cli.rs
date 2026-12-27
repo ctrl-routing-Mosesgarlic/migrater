@@ -1034,3 +1034,36 @@ fn validate_warns_about_statements_that_need_no_transaction() {
         );
     }
 }
+
+// M15: a pipeline gets the migration, the kind and the reason as fields, and
+// a command that succeeds has no `error`.
+#[test]
+fn a_failure_in_json_gives_the_reason() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("migrater.toml"),
+        "format = 1\nproject = \"p\"\ndefault_connection = \"main\"\n[connections.main]\nbackend = \"sqlite\"\npath = \"a.db\"\nenvironment = \"test\"\n",
+    )
+    .unwrap();
+    let files = dir.path().join("database/migrations");
+    std::fs::create_dir_all(&files).unwrap();
+    std::fs::write(files.join("20261227000100_c.down.sql"), "SELECT 1;").unwrap();
+    let up = files.join("20261227000100_c.up.sql");
+    std::fs::write(&up, "SELECT 1;\nSELECT * FROM nowhere;\n").unwrap();
+    let failed = report(db(dir.path()).arg("migrate"), 1);
+    let error = &failed["error"];
+    assert_eq!(error["kind"], "transaction_aborted", "{failed}");
+    assert_eq!(error["migration"], "c");
+    assert!(error["reason"].as_str().unwrap().contains("nowhere"));
+    assert_eq!(error["details"][0], "Nothing of `c` was kept.");
+    // SQLite names no line, and none is made up.
+    assert!(error.get("line").is_none());
+    std::fs::write(&up, "SELECT 1;\n").unwrap();
+    assert!(
+        report(db(dir.path()).arg("migrate"), 0)
+            .get("error")
+            .is_none()
+    );
+    let refused = report(db(dir.path()).arg("migrate:fresh"), 6);
+    assert_eq!(refused["error"]["kind"], "refused");
+}

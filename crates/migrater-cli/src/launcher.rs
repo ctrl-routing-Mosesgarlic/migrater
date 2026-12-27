@@ -165,6 +165,7 @@ pub fn launch(config: &ResolvedConfig, command: &str, arguments: &[String]) -> R
             })
             .unwrap_or_default(),
         objects: None,
+        error: report.get("error").cloned(),
     })
 }
 

@@ -20,6 +20,7 @@ pub fn report(
     batch: Option<i64>,
     steps: &[Line],
     notes: &[String],
+    error: Option<&Value>,
 ) -> Value {
     let mut report = Map::new();
     report.insert("format".into(), json!(1));
@@ -49,7 +50,28 @@ pub fn report(
     if !notes.is_empty() {
         report.insert("notes".into(), json!(notes));
     }
+    if let Some(error) = error {
+        report.insert("error".into(), error.clone());
+    }
     Value::Object(report)
+}
+
+/// The `error` object of report v1.
+pub fn failure(error: &crate::Error) -> Value {
+    let failure = error.failure();
+    let mut object = Map::new();
+    object.insert("kind".into(), json!(failure.kind.as_str()));
+    object.insert("reason".into(), json!(failure.reason));
+    if let Some(migration) = failure.migration {
+        object.insert("migration".into(), json!(migration));
+    }
+    if let Some(line) = failure.line {
+        object.insert("line".into(), json!(line));
+    }
+    if !failure.details.is_empty() {
+        object.insert("details".into(), json!(failure.details));
+    }
+    Value::Object(object)
 }
 
 /// Writes one frame. A launcher that went away is not worth a second error.
