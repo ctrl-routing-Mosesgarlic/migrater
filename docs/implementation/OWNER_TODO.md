@@ -65,7 +65,7 @@ cargo publish --workspace --dry-run --locked
 
 `git status` should list nothing except `real_test/`, your own test folder.
 
-Publish from the tag, so that crates.io gets exactly what CI tested: `git switch --detach v0.1.1`, and afterwards `git switch implementation`. Version 0.1.0 was tagged but never published, so 0.1.1 is the first one there.
+Publish from the tag, so that crates.io gets exactly what CI tested: `git switch --detach v0.1.2`, and afterwards `git switch implementation`. Versions 0.1.0 and 0.1.1 were tagged but never published, so 0.1.2 is the first one there.
 
 Then publish in this order, because each crate needs the ones above it:
 
@@ -88,7 +88,7 @@ cargo install migrater-cli --locked
 cargo db --version
 ```
 
-It prints `0.1.1`. `~/.cargo/bin` holds one new program, `cargo-db`.
+It prints `0.1.2`. `~/.cargo/bin` holds one new program, `cargo-db`.
 
 **Closes:** part of 32.
 

@@ -52,12 +52,17 @@ The [ordered checklist](../MIGRATER_IMPLEMENTATION_GUIDE.md#15-ordered-build-che
 - Servers: PostgreSQL 15.19, 16.15, 17.11, 18.6 and 19rc1; MySQL 8.4.11 and 9.7.2; MongoDB 8.3.13 as a replica set and standalone.
 - Gate tools from Nix: cargo-nextest 0.9.149, cargo-hack 0.6.46, cargo-deny 0.20.2 (CI pins its versions in `.config/tools.toml`).
 
+## 0.1.2, 2026-12-27
+
+- otc-comms tried 0.1.1 and found five new faults, and one that was only partly fixed. All six are fixed: [faults found in 0.1.1](faults-0.1.1.md). New rules: ADR 0026 (`baseline` in production) and ADR 0027 (the reason in the JSON report).
+- 0.1.2 is not pushed or tagged. It waits for the owner's go-ahead.
+
 ## 0.1.1, 2026-12-26
 
 - `v0.1.0` marks e216e95, where all 14 jobs passed.
 - The first project to use it reported 11 faults. [Faults found in 0.1.0](faults-0.1.0.md) gives the result, the commit and the test of each, and of one more that was found on the way. They touch rows 14, 15, 17, 18, 22, 29 and 30, which stay `done` on the proof they name.
 - CI on 412245c: `ci`, `msrv`, `platforms` and seven of nine `services` jobs passed. PostgreSQL 15 and 16 failed in one new test: the saved 0.1.0 database held `SET transaction_timeout`, which `pg_dump` 17 writes and older servers do not know. The line is gone from the test file; Migrater itself did not change. The suites pass locally on 15.19, 16.15, 17.11, 18.6 and 19rc1.
-- 0.1.1 waits for green CI on the commit that `v0.1.1` will mark.
+- `v0.1.1` marks 2f3325c, where all 14 CI jobs that apply passed.
 
 ## Changes after the audit, 2026-12-25
 

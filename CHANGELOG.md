@@ -4,6 +4,25 @@ All notable changes are recorded here. The format follows Keep a Changelog, and 
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-27
+
+Corrections found while 0.1.1 was tried in a real project. Databases migrated with 0.1.0 or 0.1.1 keep working: nothing in their history, checksums or Migrater's own tables changes.
+
+### Fixed
+
+- A failure could say "Nothing of `x` was kept" when something was. A file that ends its own transaction and then fails is now reported as partly kept. A procedure, native code or a MongoDB update that fails is said to be uncertain.
+- A failed `CREATE INDEX CONCURRENTLY` left an invalid index, so the next run failed with "already exists". Migrater now drops the index that its own statement left, and names one it did not make.
+- MongoDB: an update that failed for some documents was recorded as applied. It now fails.
+- SQLite: a file with `COMMIT` that succeeded ended with exit 1, although it was applied.
+- `baseline --accept-unverified` adopted an empty database. It now refuses when a table, schema or other object that the SQL creates is missing.
+- The text of a library error started with what had succeeded. It now starts with the migration that failed and the reason.
+
+### Added
+
+- `baseline --database NAME --confirm` adopts a live database, also in production. The name must be that of the connection's database.
+- `--output json` gives an `error` object when a command fails: `kind`, `reason`, and where they are known `migration`, `line` and `details`. The library has the same in `Error::failure()`.
+- `migrate:validate` warns about `BEGIN`, `COMMIT`, `ROLLBACK` and the like in a file.
+
 ## [0.1.1] - 2026-12-26
 
 Corrections found by the first project to use 0.1.0. A database migrated with 0.1.0 keeps working: nothing in its history, its checksums or Migrater's own tables changes.
