@@ -3,6 +3,7 @@
 //! token serialises runs (D15). Transactions are used only on replica sets,
 //! only for Migrater's own rows.
 mod inspect;
+mod json;
 mod lease;
 mod reconcile;
 mod render;
@@ -22,6 +23,8 @@ use mongodb::bson::{Bson, DateTime, Document, doc};
 use mongodb::error::ErrorKind;
 use mongodb::options::{ClientOptions, FindOptions, Tls as MongoTls, TlsOptions};
 use mongodb::{Client, ClientSession, Database};
+
+use json::Json;
 
 type Outcome<T> = Result<T, DriverError>;
 
@@ -521,13 +524,15 @@ impl Writer<'_> {
 /// Creates Migrater's collections, validators and indexes from the
 /// contract, skipping what exists, so concurrent first runs are safe.
 async fn bookkeeping(db: &Database) -> Outcome<()> {
-    let contract: serde_json::Value = serde_json::from_str(CONTRACT)?;
-    let collections = contract["collections"]
-        .as_array()
+    let contract: Json = serde_json::from_str(CONTRACT)?;
+    let collections = contract
+        .get("collections")
+        .and_then(Json::as_array)
         .ok_or("invalid MongoDB bookkeeping contract")?;
     for collection in collections {
-        let name = collection["name"]
-            .as_str()
+        let name = collection
+            .get("name")
+            .and_then(Json::as_str)
             .ok_or("collection without a name")?;
         if !reconcile::collection_exists(db, name).await? {
             let mut command = doc! { "create": name };
@@ -541,14 +546,14 @@ async fn bookkeeping(db: &Database) -> Outcome<()> {
                 }
             }
         }
-        if let Some(indexes) = collection.get("indexes").and_then(|i| i.as_array()) {
+        if let Some(indexes) = collection.get("indexes").and_then(Json::as_array) {
             let specs: Vec<Bson> = indexes
                 .iter()
                 .map(|index| {
                     Bson::Document(doc! {
-                        "key": render::bson(&index["keys"]),
-                        "name": index["name"].as_str().unwrap_or_default(),
-                        "unique": index["unique"].as_bool().unwrap_or(false),
+                        "key": index.get("keys").map_or(Bson::Null, render::bson),
+                        "name": index.get("name").and_then(Json::as_str).unwrap_or_default(),
+                        "unique": index.get("unique") == Some(&Json::Bool(true)),
                     })
                 })
                 .collect();
@@ -558,7 +563,10 @@ async fn bookkeeping(db: &Database) -> Outcome<()> {
         }
     }
     let meta = db.collection::<Document>("_migrater_meta");
-    let version = contract["internal_version"].as_i64().unwrap_or(1);
+    let version = match contract.get("internal_version") {
+        Some(Json::Int(version)) => *version,
+        _ => 1,
+    };
     if let Some(found) = meta
         .find_one(doc! {})
         .sort(doc! { "_id": -1 })
@@ -777,8 +785,8 @@ impl Session for MongodbSession {
 
     /// Runs one command, skipping it when its effect already exists.
     async fn run(&mut self, statement: &str) -> Outcome<()> {
-        let value: serde_json::Value = serde_json::from_str(statement)?;
-        let serde_json::Value::Object(map) = &value else {
+        let value: Json = serde_json::from_str(statement)?;
+        let Json::Object(map) = &value else {
             return Err("a MongoDB statement is one command document".into());
         };
         let mut command = render::document(map);
@@ -857,8 +865,8 @@ impl Tx for MongodbTx<'_> {
     }
 
     async fn run(&mut self, statement: &str) -> Outcome<()> {
-        let value: serde_json::Value = serde_json::from_str(statement)?;
-        let serde_json::Value::Object(map) = &value else {
+        let value: Json = serde_json::from_str(statement)?;
+        let Json::Object(map) = &value else {
             return Err("a MongoDB statement is one command document".into());
         };
         let command = render::document(map);

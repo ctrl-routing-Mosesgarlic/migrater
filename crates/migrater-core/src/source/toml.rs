@@ -31,8 +31,27 @@ struct Migration {
     down: Option<Vec<Op>>,
     /// Shorthand: one table, created up and dropped down.
     table: Option<String>,
-    /// In file order (`toml` is built with `preserve_order`).
-    columns: Option<toml::Table>,
+    columns: Option<Columns>,
+}
+
+/// The shorthand's columns, in file order. The order is part of the table
+/// and of the checksum, and `toml` does not keep it by itself, so the places
+/// of the keys tell it. Its `preserve_order` feature would change `toml` for
+/// the user's whole program (M19).
+struct Columns(Vec<(String, toml::Value)>);
+
+impl<'de> Deserialize<'de> for Columns {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let map = BTreeMap::<toml::Spanned<String>, toml::Value>::deserialize(deserializer)?;
+        let mut columns: Vec<_> = map.into_iter().collect();
+        columns.sort_by_key(|(name, _)| name.span().start);
+        Ok(Self(
+            columns
+                .into_iter()
+                .map(|(name, value)| (name.into_inner(), value))
+                .collect(),
+        ))
+    }
 }
 
 #[derive(Deserialize)]
@@ -323,10 +342,10 @@ fn action(raw: Option<&String>) -> Result<Option<ForeignKeyAction>> {
 }
 
 /// `id`, `boolean=true`, `string!`, `string!unique`, ...
-fn shorthand(table: &str, columns: &toml::Table) -> Result<Operation> {
+fn shorthand(table: &str, columns: &Columns) -> Result<Operation> {
     let mut timestamps = false;
     let mut specs = Vec::new();
-    for (name, value) in columns {
+    for (name, value) in &columns.0 {
         match (name.as_str(), value) {
             ("timestamps", toml::Value::Boolean(on)) => timestamps = *on,
             (_, toml::Value::String(spec)) => specs.push((name.as_str(), spec.as_str())),

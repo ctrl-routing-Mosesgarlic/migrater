@@ -26,7 +26,7 @@ predicates = "3.1"
 proptest = "1.12"
 quote = "1"
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["preserve_order"] }
+serde_json = "1"
 sha2 = "0.11"
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio"] }
 syn = { version = "3", features = ["full"] }
@@ -37,7 +37,7 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", default-features = false, features = ["fmt", "std", "ansi"] }
 zeroize = "1.9"
-toml = { version = "1.2", features = ["preserve_order"] }
+toml = "1.2"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

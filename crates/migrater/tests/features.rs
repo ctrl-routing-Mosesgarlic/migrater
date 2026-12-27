@@ -121,3 +121,34 @@ fn a_feature_builds_only_its_own_driver() {
         "one install, four drivers"
     );
 }
+
+// M19: Cargo joins the features of a crate for the whole program, so the
+// library must not switch on what changes the user's own JSON or TOML.
+#[test]
+fn the_library_does_not_change_the_order_of_anyones_json() {
+    let output = std::process::Command::new(env!("CARGO"))
+        .args([
+            "tree",
+            "--locked",
+            "--prefix",
+            "none",
+            "--package",
+            "migrater",
+        ])
+        .args(["--all-features", "--edges", "normal,features"])
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let tree = String::from_utf8(output.stdout).unwrap();
+    assert!(tree.contains("serde_json feature"), "{tree}");
+    for feature in [
+        "preserve_order",
+        "arbitrary_precision",
+        "float_roundtrip",
+        "unbounded_depth",
+    ] {
+        let found: Vec<_> = tree.lines().filter(|line| line.contains(feature)).collect();
+        assert!(found.is_empty(), "{found:?}");
+    }
+}

@@ -93,3 +93,18 @@ fn the_checksum_is_the_same_on_every_platform() {
         "sha256:v1:589e89a8fdf1db7cf5c7ac3c1f2ee590cebbda34094519ea48d95b6779966276"
     );
 }
+
+// M19: the shorthand's columns keep the order of the file without help from
+// a feature of `toml`. The checksum is the one the released 0.1.2 recorded.
+#[test]
+fn shorthand_columns_keep_their_order_and_checksum() {
+    let source = "format = 1\nversion = 20260101000100\nname = \"zoo\"\ntable = \"zoo\"\n[columns]\nid = \"id\"\nzebra = \"string!\"\napple = \"string\"\n\"mango\" = \"boolean=true\"\nbear = \"text\"\n";
+    let compiled = Registry::default()
+        .with(parse_toml(source).unwrap())
+        .compile()
+        .unwrap();
+    assert_eq!(
+        compiled[0].checksum().to_string(),
+        "sha256:v1:42b7d36cbbd7b375dcb1b03ee8e5a43fef29aaa844e126236365fdefef120203"
+    );
+}

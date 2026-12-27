@@ -1,4 +1,5 @@
 //! `--output json`: one document matching `contracts/report.v1.schema.json`.
+use serde::{Serialize, Serializer};
 use serde_json::{Map, Value, json};
 
 use super::Outcome;
@@ -46,4 +47,59 @@ pub fn document(command: &str, outcome: &Outcome) -> Value {
         report.insert("objects".into(), objects.clone());
     }
     Value::Object(report)
+}
+
+/// The order in which a report lists its fields; others follow by name.
+const ORDER: [&str; 25] = [
+    "format",
+    "command",
+    "exit_code",
+    "dry_run",
+    "batch",
+    "kind",
+    "reason",
+    "name",
+    "state",
+    "type",
+    "nullable",
+    "primary",
+    "default",
+    "unique",
+    "valid",
+    "migration",
+    "line",
+    "statement",
+    "kept",
+    "duration_ms",
+    "lock_wait_ms",
+    "columns",
+    "indexes",
+    "constraints",
+    "steps",
+];
+
+/// A value whose fields are written in [`ORDER`]. `serde_json` sorts them by
+/// name, and its `preserve_order` feature is not used here (M19).
+struct Ordered<'a>(&'a Value);
+
+impl Serialize for Ordered<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self.0 {
+            Value::Object(map) => {
+                let mut fields: Vec<_> = map.iter().collect();
+                fields.sort_by_key(|(name, _)| {
+                    let place = ORDER.iter().position(|known| known == name);
+                    (place.unwrap_or(ORDER.len()), name.as_str())
+                });
+                serializer.collect_map(fields.into_iter().map(|(name, value)| (name, Self(value))))
+            }
+            Value::Array(items) => serializer.collect_seq(items.iter().map(Self)),
+            other => other.serialize(serializer),
+        }
+    }
+}
+
+/// The report as one line, in a fixed order.
+pub fn text(value: &Value) -> String {
+    serde_json::to_string(&Ordered(value)).unwrap_or_else(|_| value.to_string())
 }

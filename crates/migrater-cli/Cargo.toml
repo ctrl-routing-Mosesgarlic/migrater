@@ -29,6 +29,7 @@ mongodb = ["migrater/mongodb"]
 [dependencies]
 clap.workspace = true
 migrater.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["signal"] }
 tracing.workspace = true

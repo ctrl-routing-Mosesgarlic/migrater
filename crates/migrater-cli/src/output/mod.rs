@@ -61,7 +61,7 @@ impl Printer {
 
     /// Writes the JSON document.
     pub fn document(&self, value: &serde_json::Value) {
-        let _ = writeln!(io::stdout().lock(), "{value}");
+        let _ = writeln!(io::stdout().lock(), "{}", json::text(value));
     }
 
     /// A state word, coloured on a terminal.

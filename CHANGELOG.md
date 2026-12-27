@@ -4,6 +4,16 @@ All notable changes are recorded here. The format follows Keep a Changelog, and 
 
 ## [Unreleased]
 
+### Fixed
+
+- `baseline` refused a database after a `migrate` that had failed at its first statement and changed nothing. It now adopts it. A half-finished step still blocks, now with exit 5 instead of 3, its name and the way out.
+- `migrate:status` and `recover` said only that a migration had failed. They now name the statement and how many before it are kept, also in JSON (`statement`, `kept`).
+- The library switched on `preserve_order` of `serde_json` and `toml` for the whole program that uses it. A program that relied on this must now switch it on itself.
+
+### Added
+
+- `Database::status_with_steps` gives the status with the statement at which a migration stopped.
+
 ## [0.1.2] - 2026-12-27
 
 Corrections found while 0.1.1 was tried in a real project. Databases migrated with 0.1.0 or 0.1.1 keep working: nothing in their history, checksums or Migrater's own tables changes.

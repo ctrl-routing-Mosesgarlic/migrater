@@ -53,6 +53,10 @@ Log an error with `{error}`: it names the migration that failed and the database
 
 `error.kind()` tells the kinds of failure apart, and `error.failure()` gives the migration, the line and the reason as fields.
 
+## Your own dependencies
+
+Migrater switches on no feature that changes how `serde_json` or `toml` behave in the rest of your program. Versions 0.1.0 to 0.1.2 switched on `preserve_order` of both. If your program relied on that, add the feature to your own `Cargo.toml`.
+
 ## Embedding
 
 An application can apply its migrations when it starts. Choose where they come from:

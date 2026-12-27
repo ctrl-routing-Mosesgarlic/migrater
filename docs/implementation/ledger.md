@@ -52,6 +52,11 @@ The [ordered checklist](../MIGRATER_IMPLEMENTATION_GUIDE.md#15-ordered-build-che
 - Servers: PostgreSQL 15.19, 16.15, 17.11, 18.6 and 19rc1; MySQL 8.4.11 and 9.7.2; MongoDB 8.3.13 as a replica set and standalone.
 - Gate tools from Nix: cargo-nextest 0.9.149, cargo-hack 0.6.46, cargo-deny 0.20.2 (CI pins its versions in `.config/tools.toml`).
 
+## After 0.1.2
+
+- The school system reported three faults, M17 to M19. All are fixed: [faults found in 0.1.2](faults-0.1.2.md). New rule: ADR 0028 (the status names the statement).
+- These commits are local. No version is chosen, and nothing is pushed or tagged.
+
 ## 0.1.2, 2026-12-27
 
 - otc-comms tried 0.1.1 and found five new faults, and one that was only partly fixed. All six are fixed: [faults found in 0.1.1](faults-0.1.1.md). New rules: ADR 0026 (`baseline` in production) and ADR 0027 (the reason in the JSON report).
